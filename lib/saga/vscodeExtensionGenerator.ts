@@ -5,7 +5,20 @@ export interface VsCodeExtensionOptions {
   designerUrl: string;
   defaultFormat?: 'yaml' | 'json';
   extensionVersion?: string;
+  publisher?: string;
+  syncDiagnostics?: boolean;
+  autoScanSubMachines?: boolean;
+  splitLayoutFile?: boolean;
 }
+
+export const EXTENSION_NAME = 'seata-saga-designer';
+export const DEFAULT_EXTENSION_VERSION = '1.0.0';
+export const DEFAULT_EXTENSION_PUBLISHER = 'seata-saga-tools';
+export const VSCODE_ENGINE_VERSION = '^1.85.0';
+
+// Embedded 128x128 RGBA PNG icon (Apache Seata Saga node-graph emblem)
+const EXTENSION_ICON_PNG_BASE64 =
+  'iVBORw0KGgoAAAANSUhEUgAAAIAAAACACAYAAADDPmHLAAAFd0lEQVR42u3d2U4UQRTGcZ7EFVBQwAsvTAQUFFd8G1/GVzExXLujuFz4IiZGx3QPPdNL7eupOl8l597k9w9pu6tqVlYir4vHP2cXj39I51Izz3XzfTCXn9nOt9mVp/Zz9Uk3Z8az+lg0X6Wz1swj+ayUsi68aKBFA3xX/Pl8Gcz60XzIoHcD/HT448kKD/y8+ElDGMMDnw5+9BCAXwb++tHp7NrD0xnwGeN3A3zG+EEiAH7Z+F4RAL8OfKcIgF8XvlUEwK8T3zgC4NeLf/2BJgDg140/n88zvNtnjC8NAPg88KURAJ8PvjQA4PPAnwQAfF74kwiAzw9fEwDwa8dXBAB8DviSAIDPBX/jcBIA8DnhLwIAPk/8RQTA54uvDAD49eNvHH4SBwB8HvjCAIDPB38SAPB54Q8CAD4//EUAwOeJ3wYAfL748wAqwvdd3PA39QHQx4+1OOBvHigD4Iu/jKBufEUA8fBvn70qAr8fQUr8O29+J8OXBBAWvwHXDVX8bsXEb8B1EwtfEEA4fBP48aR62IsXQFh4VQgh8EcB5MW3iYBmAHHx+xGEwu8FQAPfJIJciwJ+N6HwzwOgha+KoHmpQy+AtPjTCNzxJwGkeOBzDaB7q0crgPAPfHYB+OFvHnxcBkAJfxxB/7UunQDy4S8j8MNfBBDi//kxAjj59W8yuZbo32IzqQKwwW8DCPWSBwHkD8AW3yEA9Rs+BJAvABf8G/etAkiLL4ugxABi4PcjcMW3CED/EQd/AfL8BfDBNwzA7CseAkgfgC++QQDmn3FjBCDawZNr+X7SjRKAJ74mALvv+AhA/T0/fQB6fEUAbps5YuNTD0C3mYMaviQA9508sQNYIxyAyU6eNAGY4wsC8N/GFRO/26hZIn7ICELhjwIIt4cvJj61AFz28FHB7wUQfgNnLHxKAfhs4KSAfx5A3N27Pg98qkMbJeP3J+UDnzCA1Cd25uD+J3b+vn5ZPL7oa16oN3xm88E+ACrHtZoAYkZAZd9+TPyb9ywDoHRWrwugP5Se9kvAtwqA2kFNUQDN1HJiJwW+cQAUT+m6BQD8Pr5RAFSPaNsHAPwxvjYAyufz7QIAvghfGQD1yxnMAwC+DF8aQAk3c5gFAHwVvjCAUq5l0QcAfB3+JICS7uRRB5AG/8/JapDJhT8IoLQLmeQBxMUPhS6PIR3+IoASb+OSBVAy/jiC2PhtAKVexRYqAGr43aTA7wVQ3j18IQKgim8fgRv+1n4bQJmXMPoGYPPARzsAd3yrAKjdwOkTQK6n/fAB+OFv7b83C4Di9auuAZSCr4/AH98oAKp377oE4PKSh2YAYfC1AVC+eNk2ANc3fPQCCIevDID6rduyAEIPrQDC4ksDKOHKdX4BhMcXBlDKffu8AoiDPwmgtB9b4BFAPPxBACX+0gaHAGLiLwIo/WdWEIAbfhsAfmNHvZmjpABs8SUBAL/EAFzwt/cmAQC/xABc8UcBAF82teL3AgC+agMn1QB88c8DAL5u9y7FAELgKwMA/nCnbo3423vvxAEAX7xXvzZ8YQDAVx/YqAl/EgDw7U7slPS0L8IfBAB8Ose1UuEvAgA+T/w2AODzxZ8HAHy2+Dv6AIBfM/7OrjIA4NeOrwgA+BzwJQEAnwu+IADgc8IfBQB8bvhtAM0CPmP8cQDA54EvDAD4fPAnAQCfF/7O7ttlAMDnh+8RAPBrwB8EYB4B8KvENwsA+LXgOwQA/Jrwb90VBCCPAPgs8MUBAL82fGUAwwiAzw5/GQDwa8Q3CqBZwGeM7xIB8CvDt4kA+JXim0QA/MrxVREAnwm+KALgM8PvRwB8pvj9BfxCX/KkDgH4md/t54wB+Im/51NdwA+0dTvS+g/Ncp3V4EtDnwAAAABJRU5ErkJggg==';
 
 export function normalizeDesignerUrl(rawUrl: string): string {
   const trimmed = rawUrl.trim().replace(/\/+$/, '');
@@ -15,23 +28,133 @@ export function normalizeDesignerUrl(rawUrl: string): string {
   return 'http://localhost:3000';
 }
 
+export function isValidSemVer(version: string): boolean {
+  return /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version.trim());
+}
+
+export function normalizeExtensionVersion(rawVersion?: string): string {
+  const trimmed = (rawVersion ?? '').trim();
+  return isValidSemVer(trimmed) ? trimmed : DEFAULT_EXTENSION_VERSION;
+}
+
+export function isValidPublisher(publisher: string): boolean {
+  return /^[a-z0-9][a-z0-9-]{1,62}[a-z0-9]$/.test(publisher.trim());
+}
+
+export function normalizePublisher(rawPublisher?: string): string {
+  const trimmed = (rawPublisher ?? '').trim().toLowerCase();
+  return isValidPublisher(trimmed) ? trimmed : DEFAULT_EXTENSION_PUBLISHER;
+}
+
+export function getVsixFileName(options: Pick<VsCodeExtensionOptions, 'extensionVersion'>): string {
+  const version = normalizeExtensionVersion(options.extensionVersion);
+  return `${EXTENSION_NAME}-${version}.vsix`;
+}
+
+function escapeXml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+function decodeBase64ToUint8Array(base64: string): Uint8Array {
+  if (typeof Buffer !== 'undefined') {
+    const buf = Buffer.from(base64, 'base64');
+    return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+  }
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+export function buildExtensionIconPng(): Uint8Array {
+  return decodeBase64ToUint8Array(EXTENSION_ICON_PNG_BASE64);
+}
+
+export function buildContentTypesXml(): string {
+  return `<?xml version="1.0" encoding="utf-8"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension=".json" ContentType="application/json"/>
+  <Default Extension=".js" ContentType="application/javascript"/>
+  <Default Extension=".md" ContentType="text/markdown"/>
+  <Default Extension=".txt" ContentType="text/plain"/>
+  <Default Extension=".png" ContentType="image/png"/>
+  <Default Extension=".code-snippets" ContentType="application/json"/>
+  <Default Extension=".vsixmanifest" ContentType="text/xml"/>
+</Types>
+`;
+}
+
+export function buildVsixManifestXml(options: VsCodeExtensionOptions): string {
+  const version = normalizeExtensionVersion(options.extensionVersion);
+  const publisher = normalizePublisher(options.publisher);
+  const displayName = 'Apache Seata Saga State Machine Designer';
+  const description =
+    'Visual BPMN-style designer, YAML/JSON comment-preserving editor, bidirectional cursor sync, multi-level SubStateMachine drill-down, JSON Schema validation, and Saga compensation simulator for VS Code.';
+  const tags = 'seata,saga,state-machine,distributed-transaction,yaml,json';
+  const categories = 'Visualization,Programming Languages,Other';
+
+  return `<?xml version="1.0" encoding="utf-8"?>
+<PackageManifest Version="2.0.0" xmlns="http://schemas.microsoft.com/developer/vsx-schema/2011" xmlns:d="http://schemas.microsoft.com/developer/vsx-schema-design/2011">
+  <Metadata>
+    <Identity Language="en-US" Id="${escapeXml(EXTENSION_NAME)}" Version="${escapeXml(version)}" Publisher="${escapeXml(publisher)}" />
+    <DisplayName>${escapeXml(displayName)}</DisplayName>
+    <Description xml:space="preserve">${escapeXml(description)}</Description>
+    <Tags>${escapeXml(tags)}</Tags>
+    <Categories>${escapeXml(categories)}</Categories>
+    <GalleryFlags>Public</GalleryFlags>
+    <Properties>
+      <Property Id="Microsoft.VisualStudio.Code.Engine" Value="${escapeXml(VSCODE_ENGINE_VERSION)}" />
+      <Property Id="Microsoft.VisualStudio.Code.ExtensionDependencies" Value="" />
+      <Property Id="Microsoft.VisualStudio.Code.ExtensionPack" Value="" />
+      <Property Id="Microsoft.VisualStudio.Code.ExtensionKind" Value="ui,workspace" />
+      <Property Id="Microsoft.VisualStudio.Code.LocalizedLanguages" Value="" />
+    </Properties>
+    <License>extension/LICENSE.txt</License>
+    <Icon>extension/icon.png</Icon>
+  </Metadata>
+  <Installation>
+    <InstallationTarget Id="Microsoft.VisualStudio.Code" />
+  </Installation>
+  <Dependencies />
+  <Assets>
+    <Asset Type="Microsoft.VisualStudio.Code.Manifest" Path="extension/package.json" Addressable="true" />
+    <Asset Type="Microsoft.VisualStudio.Services.Content.Details" Path="extension/README.md" Addressable="true" />
+    <Asset Type="Microsoft.VisualStudio.Services.Content.License" Path="extension/LICENSE.txt" Addressable="true" />
+    <Asset Type="Microsoft.VisualStudio.Services.Icons.Default" Path="extension/icon.png" Addressable="true" />
+  </Assets>
+</PackageManifest>
+`;
+}
+
 export function buildExtensionPackageJson(
   options: VsCodeExtensionOptions
 ): string {
   const designerUrl = normalizeDesignerUrl(options.designerUrl);
   const defaultFormat = options.defaultFormat ?? 'yaml';
-  const version = options.extensionVersion ?? '1.0.0';
+  const version = normalizeExtensionVersion(options.extensionVersion);
+  const publisher = normalizePublisher(options.publisher);
+  const syncDiagnostics = options.syncDiagnostics ?? true;
+  const autoScanSubMachines = options.autoScanSubMachines ?? true;
+  const splitLayoutFile = options.splitLayoutFile ?? true;
 
   const manifest = {
-    name: 'seata-saga-designer',
+    name: EXTENSION_NAME,
     displayName: 'Apache Seata Saga State Machine Designer',
     description:
-      'Visual BPMN-style designer, YAML/JSON comment-preserving editor, multi-level SubStateMachine drill-down, and Saga compensation simulator for VS Code Desktop and VS Code for the Web (vscode.dev / github.dev).',
+      'Visual BPMN-style designer, YAML/JSON comment-preserving editor, bidirectional cursor sync, multi-level SubStateMachine drill-down, JSON Schema validation, and Saga compensation simulator for VS Code.',
     version,
-    publisher: 'seata-saga-tools',
+    publisher,
     license: 'Apache-2.0',
+    icon: 'icon.png',
     engines: {
-      vscode: '^1.85.0',
+      vscode: VSCODE_ENGINE_VERSION,
     },
     categories: ['Visualization', 'Programming Languages', 'Other'],
     keywords: [
@@ -41,16 +164,17 @@ export function buildExtensionPackageJson(
       'distributed-transaction',
       'yaml',
       'json',
-      'web-extension',
     ],
     extensionKind: ['ui', 'workspace'],
-    browser: './dist/web/extension.js',
-    main: './dist/web/extension.js',
+    main: './dist/extension.js',
+    browser: './dist/extension.js',
     activationEvents: [
       'onCustomEditor:seataSaga.visualDesigner',
       'onCommand:seataSaga.openDesigner',
       'onCommand:seataSaga.openDesignerToSide',
       'onCommand:seataSaga.newStateMachine',
+      'workspaceContains:**/*.saga.{json,yaml,yml}',
+      'workspaceContains:**/*.statemachine.{json,yaml,yml}',
     ],
     contributes: {
       customEditors: [
@@ -109,8 +233,29 @@ export function buildExtensionPackageJson(
             when: 'resourceExtname == .json || resourceExtname == .yaml || resourceExtname == .yml',
             group: 'navigation',
           },
+          {
+            command: 'seataSaga.openDesignerToSide',
+            when: 'resourceExtname == .json || resourceExtname == .yaml || resourceExtname == .yml',
+            group: 'navigation',
+          },
         ],
       },
+      jsonValidation: [
+        {
+          fileMatch: ['*.saga.json', '*.statemachine.json'],
+          url: './schemas/seata-saga.schema.json',
+        },
+      ],
+      snippets: [
+        {
+          language: 'yaml',
+          path: './snippets/seata-saga.code-snippets',
+        },
+        {
+          language: 'json',
+          path: './snippets/seata-saga.code-snippets',
+        },
+      ],
       configuration: {
         title: 'Seata Saga Designer',
         properties: {
@@ -118,7 +263,7 @@ export function buildExtensionPackageJson(
             type: 'string',
             default: designerUrl,
             description:
-              'HTTPS or localhost URL hosting the Seata Saga Designer web app (loaded with ?embed=vscode inside the Webview).',
+              'HTTPS or localhost URL hosting the Seata Saga Designer app (loaded with ?embed=vscode inside the Webview).',
           },
           'seataSaga.defaultFormat': {
             type: 'string',
@@ -129,58 +274,229 @@ export function buildExtensionPackageJson(
           },
           'seataSaga.syncDiagnostics': {
             type: 'boolean',
-            default: true,
+            default: syncDiagnostics,
             description:
               'Publish Seata Saga structural validation errors and warnings directly to the VS Code Problems panel.',
           },
           'seataSaga.autoScanSubMachines': {
             type: 'boolean',
-            default: true,
+            default: autoScanSubMachines,
             description:
               'Automatically scan workspace *.json/*.yaml files using vscode.workspace.fs to resolve SubStateMachine drill-down references.',
           },
           'seataSaga.splitLayoutFile': {
             type: 'boolean',
-            default: true,
+            default: splitLayoutFile,
             description:
               'Keep Seata StateMachine files pure by storing canvas layout bounds and Catch anchors in a companion sibling *.layout.yaml / *.layout.json sidecar file.',
           },
         },
       },
     },
-    scripts: {
-      'test:web': 'npx @vscode/test-web --browserType=chromium --extensionDevelopmentPath=.',
-      'package:vsix': 'npx @vscode/vsce package --target web',
-      'typecheck': 'tsc --noEmit',
-    },
-    devDependencies: {
-      '@types/vscode': '^1.85.0',
-      typescript: '^5.7.0',
-    },
   };
 
   return JSON.stringify(manifest, null, 2) + '\n';
 }
 
+export function buildSeataSagaJsonSchema(): string {
+  const schema = {
+    $schema: 'http://json-schema.org/draft-07/schema#',
+    title: 'Apache Seata Saga State Machine',
+    type: 'object',
+    required: ['Name', 'StartState', 'States'],
+    properties: {
+      Name: { type: 'string', description: 'Unique name of the Seata Saga state machine.' },
+      Comment: { type: 'string', description: 'Human-readable description of the workflow.' },
+      StartState: { type: 'string', description: 'Key of the initial state in States.' },
+      Version: { type: 'string', description: 'State machine version (e.g. 0.0.1).' },
+      Type: { type: 'string', default: 'STATE_LANG' },
+      Persist: { type: 'boolean', default: true },
+      States: {
+        type: 'object',
+        minProperties: 1,
+        additionalProperties: {
+          type: 'object',
+          required: ['Type'],
+          properties: {
+            Type: {
+              type: 'string',
+              enum: [
+                'ServiceTask',
+                'ScriptTask',
+                'Choice',
+                'SubStateMachine',
+                'CompensationTrigger',
+                'Succeed',
+                'Fail',
+              ],
+            },
+            Comment: { type: 'string' },
+            ServiceName: { type: 'string' },
+            ServiceMethod: { type: 'string' },
+            ServiceType: { type: 'string', enum: ['SpringBean', 'SOFARPC', 'Dubbo', 'gRPC'] },
+            CompensateState: { type: 'string' },
+            IsForCompensation: { type: 'boolean' },
+            IsAsync: { type: 'boolean' },
+            IsRetryPersistModeUpdate: { type: 'boolean' },
+            IsCompensatePersistModeUpdate: { type: 'boolean' },
+            StateMachineName: { type: 'string' },
+            ScriptType: { type: 'string', enum: ['groovy', 'javascript', 'spel'] },
+            ScriptContent: { type: 'string' },
+            Input: { type: 'array' },
+            Output: { type: 'object' },
+            Status: { type: 'object' },
+            Retry: { type: 'array' },
+            Catch: {
+              type: 'array',
+              items: {
+                type: 'object',
+                required: ['Exceptions', 'Next'],
+                properties: {
+                  Exceptions: { type: 'array', items: { type: 'string' } },
+                  Next: { type: 'string' },
+                },
+              },
+            },
+            Choices: {
+              type: 'array',
+              items: {
+                type: 'object',
+                required: ['Expression', 'Next'],
+                properties: {
+                  Expression: { type: 'string' },
+                  Next: { type: 'string' },
+                },
+              },
+            },
+            Default: { type: 'string' },
+            Next: { type: 'string' },
+            ErrorCode: { type: 'string' },
+            Message: { type: 'string' },
+          },
+        },
+      },
+    },
+  };
+  return JSON.stringify(schema, null, 2) + '\n';
+}
+
+export function buildSeataSagaSnippets(): string {
+  const snippets = {
+    'Seata Saga ServiceTask (YAML)': {
+      scope: 'yaml',
+      prefix: 'seata-service-task',
+      body: [
+        '${1:TaskName}:',
+        '  Type: ServiceTask',
+        '  ServiceName: ${2:demoService}',
+        '  ServiceMethod: ${3:execute}',
+        '  ServiceType: ${4|SpringBean,Dubbo,SOFARPC,gRPC|}',
+        '  CompensateState: ${5:CompensateTask}',
+        '  Next: ${6:Succeed}',
+      ],
+      description: 'Insert an Apache Seata Saga ServiceTask state in YAML',
+    },
+    'Seata Saga Compensation ServiceTask (YAML)': {
+      scope: 'yaml',
+      prefix: 'seata-compensate-task',
+      body: [
+        '${1:CompensateTask}:',
+        '  Type: ServiceTask',
+        '  ServiceName: ${2:demoService}',
+        '  ServiceMethod: ${3:compensate}',
+        '  ServiceType: ${4|SpringBean,Dubbo,SOFARPC,gRPC|}',
+        '  IsForCompensation: true',
+      ],
+      description: 'Insert an Apache Seata Saga compensation task in YAML',
+    },
+    'Seata Saga Choice State (YAML)': {
+      scope: 'yaml',
+      prefix: 'seata-choice',
+      body: [
+        '${1:ChoiceState}:',
+        '  Type: Choice',
+        '  Choices:',
+        '    - Expression: "${2:[result] == true}"',
+        '      Next: ${3:Succeed}',
+        '  Default: ${4:Fail}',
+      ],
+      description: 'Insert an Apache Seata Saga Choice state in YAML',
+    },
+    'Seata Saga SubStateMachine (YAML)': {
+      scope: 'yaml',
+      prefix: 'seata-submachine',
+      body: [
+        '${1:SubWorkflow}:',
+        '  Type: SubStateMachine',
+        '  StateMachineName: ${2:subWorkflowSaga}',
+        '  Next: ${3:Succeed}',
+      ],
+      description: 'Insert an Apache Seata Saga SubStateMachine reference in YAML',
+    },
+    'Seata Saga ServiceTask (JSON)': {
+      scope: 'json',
+      prefix: 'seata-service-task',
+      body: [
+        '"${1:TaskName}": {',
+        '  "Type": "ServiceTask",',
+        '  "ServiceName": "${2:demoService}",',
+        '  "ServiceMethod": "${3:execute}",',
+        '  "ServiceType": "${4|SpringBean,Dubbo,SOFARPC,gRPC|}",',
+        '  "CompensateState": "${5:CompensateTask}",',
+        '  "Next": "${6:Succeed}"',
+        '}',
+      ],
+      description: 'Insert an Apache Seata Saga ServiceTask state in JSON',
+    },
+  };
+  return JSON.stringify(snippets, null, 2) + '\n';
+}
+
+export function buildExtensionLicenseTxt(): string {
+  return `Apache License
+Version 2.0, January 2004
+http://www.apache.org/licenses/
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+`;
+}
+
 /**
- * Generates the zero-dependency, browser-safe CommonJS bundle for VS Code Web Extension Host
- * (`dist/web/extension.js`). Uses ONLY `vscode` APIs + Web Standard `TextEncoder`/`TextDecoder`
- * so it runs identically in vscode.dev, github.dev, Codespaces, and VS Code Desktop with ZERO build step.
+ * Generates the zero-dependency CommonJS bundle (`dist/extension.js`) packaged inside the `.vsix`.
+ * Uses ONLY `vscode` APIs + Web Standard `TextEncoder`/`TextDecoder` so it runs reliably
+ * across Windows, macOS, and Linux VS Code Desktop (and Remote/WSL/SSH) with zero native dependencies.
  */
 export function buildWebExtensionBundleJs(
   options: VsCodeExtensionOptions
 ): string {
   const defaultDesignerUrl = normalizeDesignerUrl(options.designerUrl);
+  const defaultFormat = options.defaultFormat ?? 'yaml';
+  const defaultSplitLayout = options.splitLayoutFile ?? true;
+  const defaultSyncDiagnostics = options.syncDiagnostics ?? true;
+  const defaultAutoScan = options.autoScanSubMachines ?? true;
 
-  return `// Apache Seata Saga State Machine Designer - Universal VS Code Web & Desktop Extension
-// Compatible with vscode.dev, github.dev, GitHub Codespaces, and VS Code Desktop.
-// Uses only browser-safe vscode.workspace.fs APIs (no Node.js fs/path dependencies).
+  return `// Apache Seata Saga State Machine Designer - VS Code Extension Bundle
+// Packaged as a standard .vsix archive with zero external runtime dependencies.
 'use strict';
 
 const vscode = require('vscode');
 
 const VIEW_TYPE = 'seataSaga.visualDesigner';
 const DEFAULT_DESIGNER_URL = ${JSON.stringify(defaultDesignerUrl)};
+const DEFAULT_FORMAT = ${JSON.stringify(defaultFormat)};
+const DEFAULT_SPLIT_LAYOUT = ${JSON.stringify(defaultSplitLayout)};
+const DEFAULT_SYNC_DIAGNOSTICS = ${JSON.stringify(defaultSyncDiagnostics)};
+const DEFAULT_AUTO_SCAN = ${JSON.stringify(defaultAutoScan)};
 const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8');
 
@@ -201,10 +517,25 @@ function isAllowedDesignerUrl(rawUrl) {
   }
 }
 
+/** @param {string} text */
+function normalizeLineEndings(text) {
+  return String(text || '').replace(/\\r\\n/g, '\\n');
+}
+
 /** @param {string} filePath */
 function detectFormatFromPath(filePath) {
   const lower = String(filePath || '').toLowerCase();
   return lower.endsWith('.yaml') || lower.endsWith('.yml') ? 'yaml' : 'json';
+}
+
+/** @param {string} filePath */
+function isSagaFilePath(filePath) {
+  return /\\.(saga|statemachine)\\.(json|ya?ml)$/i.test(String(filePath || ''));
+}
+
+/** @param {string} filePath */
+function isLayoutSidecarPath(filePath) {
+  return /\\.(layout|style)\\.(json|ya?ml)$/i.test(String(filePath || ''));
 }
 
 /** @param {string} filePath */
@@ -254,11 +585,6 @@ function extractStateMachineName(content, format) {
   return nameMatch ? nameMatch[1].trim() : null;
 }
 
-/** @param {string} filePath */
-function isLayoutSidecarPath(filePath) {
-  return /\\.(layout|style)\\.(json|ya?ml)$/i.test(String(filePath || ''));
-}
-
 /**
  * Derive sibling sidecar layout URI for a Seata state machine document URI.
  * e.g. order.saga.yaml -> order.saga.layout.yaml
@@ -275,10 +601,10 @@ function deriveLayoutSiblingUri(docUri, forcedFormat) {
 }
 
 /**
- * Try reading sibling layout sidecar file (supports .saga.layout.yaml, .layout.yaml, .layout.json).
+ * Candidate sidecar URIs for matching a document's sibling layout file.
  * @param {vscode.Uri} docUri
  */
-async function readSiblingLayoutSidecar(docUri) {
+function getSiblingLayoutCandidates(docUri) {
   const primaryFmt = detectFormatFromPath(docUri.path);
   const altFmt = primaryFmt === 'yaml' ? 'json' : 'yaml';
   const candidates = [
@@ -292,7 +618,15 @@ async function readSiblingLayoutSidecar(docUri) {
     candidates.push(deriveLayoutSiblingUri(strippedSaga, primaryFmt));
     candidates.push(deriveLayoutSiblingUri(strippedSaga, altFmt));
   }
+  return candidates;
+}
 
+/**
+ * Try reading sibling layout sidecar file (supports .saga.layout.yaml, .layout.yaml, .layout.json).
+ * @param {vscode.Uri} docUri
+ */
+async function readSiblingLayoutSidecar(docUri) {
+  const candidates = getSiblingLayoutCandidates(docUri);
   for (const candidate of candidates) {
     try {
       const rawBytes = await vscode.workspace.fs.readFile(candidate);
@@ -310,13 +644,13 @@ async function readSiblingLayoutSidecar(docUri) {
 }
 
 /**
- * Scan workspace using browser-safe vscode.workspace.findFiles + vscode.workspace.fs
+ * Scan workspace using vscode.workspace.findFiles + vscode.workspace.fs
  * to automatically discover sibling SubStateMachine definitions and their layout sidecars.
  * @param {string} excludeUriString
  */
 async function scanWorkspaceSubMachines(excludeUriString) {
   const config = vscode.workspace.getConfiguration('seataSaga');
-  if (!config.get('autoScanSubMachines', true)) {
+  if (!config.get('autoScanSubMachines', DEFAULT_AUTO_SCAN)) {
     return [];
   }
 
@@ -365,7 +699,7 @@ async function scanWorkspaceSubMachines(excludeUriString) {
 }
 
 /**
- * Build CSP-hardened Webview HTML that embeds the hosted Seata Saga Designer
+ * Build CSP-hardened Webview HTML that embeds the configured Seata Saga Designer
  * and relays messages strictly for the verified designer origin.
  * @param {string} designerUrl
  * @param {'light' | 'dark'} theme
@@ -411,7 +745,6 @@ function buildWebviewHtml(designerUrl, theme, locale) {
       let designerReady = false;
 
       window.addEventListener('message', (event) => {
-        // Messages arriving from the hosted Seata Saga Designer iframe -> forward to Extension Host
         if (event.source === frame.contentWindow) {
           if (event.origin !== expectedOrigin) return;
           const data = event.data;
@@ -426,7 +759,6 @@ function buildWebviewHtml(designerUrl, theme, locale) {
           return;
         }
 
-        // Messages arriving from VS Code Extension Host -> forward to Designer iframe
         const data = event.data;
         if (!data || typeof data !== 'object' || typeof data.type !== 'string') return;
         if (!designerReady || !frame.contentWindow) {
@@ -487,11 +819,17 @@ function bindDocumentToWebview(document, webview, diagnosticCollection) {
   const disposables = [];
   const subMachineUriMap = new Map();
   let lastAppliedFromWebview = null;
+  let lastWrittenLayoutContent = null;
+  let lastCursorKey = '';
+
+  const siblingLayoutUriSet = new Set(
+    getSiblingLayoutCandidates(document.uri).map((u) => u.toString())
+  );
 
   const sendFullDocument = async () => {
     const splitLayoutFile = vscode.workspace
       .getConfiguration('seataSaga')
-      .get('splitLayoutFile', true);
+      .get('splitLayoutFile', DEFAULT_SPLIT_LAYOUT);
     const [subMachines, siblingLayout] = await Promise.all([
       scanWorkspaceSubMachines(document.uri.toString()),
       readSiblingLayoutSidecar(document.uri),
@@ -531,8 +869,8 @@ function bindDocumentToWebview(document, webview, diagnosticCollection) {
       }
 
       if (msg.type === 'designer:updateDocument' && typeof msg.content === 'string') {
-        if (document.getText() !== msg.content) {
-          lastAppliedFromWebview = msg.content;
+        if (normalizeLineEndings(document.getText()) !== normalizeLineEndings(msg.content)) {
+          lastAppliedFromWebview = normalizeLineEndings(msg.content);
           const edit = new vscode.WorkspaceEdit();
           const fullRange = new vscode.Range(
             document.positionAt(0),
@@ -545,6 +883,7 @@ function bindDocumentToWebview(document, webview, diagnosticCollection) {
           const layoutFmt = msg.layoutFormat === 'json' ? 'json' : detectFormatFromPath(document.uri.path);
           const layoutUri = deriveLayoutSiblingUri(document.uri, layoutFmt);
           try {
+            lastWrittenLayoutContent = normalizeLineEndings(msg.layoutContent);
             await vscode.workspace.fs.writeFile(layoutUri, encoder.encode(msg.layoutContent));
           } catch {
             // Untracked/untitled documents may not have a writable filesystem directory yet
@@ -578,7 +917,7 @@ function bindDocumentToWebview(document, webview, diagnosticCollection) {
       if (msg.type === 'designer:diagnostics' && Array.isArray(msg.diagnostics)) {
         const syncEnabled = vscode.workspace
           .getConfiguration('seataSaga')
-          .get('syncDiagnostics', true);
+          .get('syncDiagnostics', DEFAULT_SYNC_DIAGNOSTICS);
         if (!syncEnabled) {
           diagnosticCollection.delete(document.uri);
           return;
@@ -648,11 +987,12 @@ function bindDocumentToWebview(document, webview, diagnosticCollection) {
     })
   );
 
+  // Main document edits -> push to Webview (with echo-loop guard)
   disposables.push(
     vscode.workspace.onDidChangeTextDocument((event) => {
       if (event.document.uri.toString() !== document.uri.toString()) return;
       if (event.contentChanges.length === 0) return;
-      const currentText = document.getText();
+      const currentText = normalizeLineEndings(document.getText());
       if (currentText === lastAppliedFromWebview) {
         lastAppliedFromWebview = null;
         return;
@@ -660,6 +1000,54 @@ function bindDocumentToWebview(document, webview, diagnosticCollection) {
       sendFullDocument();
     })
   );
+
+  // Bidirectional Cursor -> Canvas Sync (supports both .saga.* logic file and .layout.* sidecar)
+  if (typeof vscode.window.onDidChangeTextEditorSelection === 'function') {
+    disposables.push(
+      vscode.window.onDidChangeTextEditorSelection((event) => {
+        const activeUri = event.textEditor.document.uri.toString();
+        let fileKind = null;
+        if (activeUri === document.uri.toString()) {
+          fileKind = 'logic';
+        } else if (siblingLayoutUriSet.has(activeUri)) {
+          fileKind = 'layout';
+        }
+        if (!fileKind) return;
+        const line = (event.selections[0]?.active.line ?? 0) + 1;
+        const key = \`\${fileKind}:\${line}\`;
+        if (key === lastCursorKey) return;
+        lastCursorKey = key;
+        webview.postMessage({
+          type: 'host:cursorChanged',
+          line,
+          fileKind,
+        });
+      })
+    );
+  }
+
+  // Watch external changes to sibling *.layout.* sidecar files (e.g. git checkout or manual edit)
+  if (typeof vscode.workspace.createFileSystemWatcher === 'function') {
+    const layoutWatcher = vscode.workspace.createFileSystemWatcher('**/*.layout.{yaml,yml,json}');
+    const handleExternalLayoutChange = async (changedUri) => {
+      if (!siblingLayoutUriSet.has(changedUri.toString())) return;
+      try {
+        const rawBytes = await vscode.workspace.fs.readFile(changedUri);
+        const text = normalizeLineEndings(decoder.decode(rawBytes));
+        if (text === lastWrittenLayoutContent) {
+          lastWrittenLayoutContent = null;
+          return;
+        }
+      } catch {
+        // Sidecar deleted or unreadable; reload document cleanly
+      }
+      sendFullDocument();
+    };
+    layoutWatcher.onDidChange(handleExternalLayoutChange);
+    layoutWatcher.onDidCreate(handleExternalLayoutChange);
+    layoutWatcher.onDidDelete(handleExternalLayoutChange);
+    disposables.push(layoutWatcher);
+  }
 
   disposables.push(
     vscode.window.onDidChangeActiveColorTheme(() => {
@@ -704,6 +1092,26 @@ class SeataSagaCustomEditorProvider {
   }
 }
 
+class SeataSagaCodeLensProvider {
+  /** @param {vscode.TextDocument} document */
+  provideCodeLenses(document) {
+    if (!isSagaFilePath(document.uri.path)) return [];
+    const topRange = new vscode.Range(0, 0, 0, 0);
+    return [
+      new vscode.CodeLens(topRange, {
+        title: '$(type-hierarchy-sub) Open Seata Saga Visual Designer',
+        command: 'seataSaga.openDesigner',
+        arguments: [document.uri],
+      }),
+      new vscode.CodeLens(topRange, {
+        title: '$(split-horizontal) Open to Side',
+        command: 'seataSaga.openDesignerToSide',
+        arguments: [document.uri],
+      }),
+    ];
+  }
+}
+
 /** @param {vscode.ExtensionContext} context */
 function activate(context) {
   const diagnosticCollection = vscode.languages.createDiagnosticCollection('seata-saga');
@@ -716,6 +1124,37 @@ function activate(context) {
       supportsMultipleEditorsPerDocument: false,
     })
   );
+
+  if (typeof vscode.languages.registerCodeLensProvider === 'function') {
+    context.subscriptions.push(
+      vscode.languages.registerCodeLensProvider(
+        [
+          { pattern: '**/*.saga.{json,yaml,yml}' },
+          { pattern: '**/*.statemachine.{json,yaml,yml}' },
+        ],
+        new SeataSagaCodeLensProvider()
+      )
+    );
+  }
+
+  if (typeof vscode.window.createStatusBarItem === 'function') {
+    const statusBar = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
+    statusBar.command = 'seataSaga.openDesignerToSide';
+    statusBar.text = '$(type-hierarchy-sub) Seata Saga';
+    statusBar.tooltip = 'Open Seata Saga Visual Designer to the Side';
+    const updateStatusBar = (editor) => {
+      if (editor && isSagaFilePath(editor.document.uri.path)) {
+        statusBar.show();
+      } else {
+        statusBar.hide();
+      }
+    };
+    updateStatusBar(vscode.window.activeTextEditor);
+    context.subscriptions.push(statusBar);
+    if (typeof vscode.window.onDidChangeActiveTextEditor === 'function') {
+      context.subscriptions.push(vscode.window.onDidChangeActiveTextEditor(updateStatusBar));
+    }
+  }
 
   const openPanelForUri = async (uri, viewColumn) => {
     const targetUri = uri || vscode.window.activeTextEditor?.document.uri;
@@ -754,7 +1193,7 @@ function activate(context) {
   context.subscriptions.push(
     vscode.commands.registerCommand('seataSaga.newStateMachine', async () => {
       const config = vscode.workspace.getConfiguration('seataSaga');
-      const defaultFmt = config.get('defaultFormat', 'yaml');
+      const defaultFmt = config.get('defaultFormat', DEFAULT_FORMAT);
       const picked = await vscode.window.showQuickPick(
         [
           { label: 'YAML (.saga.yaml)', format: 'yaml' },
@@ -810,205 +1249,78 @@ module.exports = { activate, deactivate };
 
 export function buildExtensionReadmeMd(options: VsCodeExtensionOptions): string {
   const designerUrl = normalizeDesignerUrl(options.designerUrl);
+  const version = normalizeExtensionVersion(options.extensionVersion);
 
-  return `# Apache Seata Saga State Machine Designer — VS Code Web & Desktop Extension
+  return `# Apache Seata Saga State Machine Designer (v${version})
 
-一套同時支援 **瀏覽器版 VS Code (\`vscode.dev\` / \`github.dev\` / GitHub Codespaces)** 與 **桌面版 VS Code** 的通用擴充套件。
+Visual BPMN-style state machine designer, comment-preserving YAML/JSON editor, bidirectional cursor sync, multi-level \`SubStateMachine\` drill-down, JSON Schema validation, and Saga compensation simulator for VS Code.
 
-## 核心能力
+## Key Features
 
-- **瀏覽器原生相容（Zero Node.js Dependencies）**：宣告 \`"browser": "./dist/web/extension.js"\`，全程使用 \`vscode.workspace.fs\` 與 Webview API，不依賴本機 Node \`fs\`，可直接在瀏覽器 Web Worker 中執行。
-- **Custom Editor 與雙欄並排同步**：開啟 \`*.saga.json\` / \`*.saga.yaml\` / \`*.statemachine.*\` 自動以視覺化畫布開啟；點擊任意 JSON/YAML 檔案右上角分割圖示即可在右側同步檢視畫布，點擊節點還會即時定位並閃爍 VS Code 原始碼對應行號。
-- **多層 SubStateMachine 工作區掃描**：自動掃描工作區內的 Seata Saga 檔案，雙擊 \`SubStateMachine\` 節點即可直接鑽取檢視或於同目錄建立子狀態機檔案。
-- **Problems 面板即時驗證**：將 Seata Saga 語法與拓樸驗證結果直接回報至 VS Code「問題（Problems）」面板並標示行號波浪底線。
-- **自動拆分純邏輯與畫布座標（Split Layout Sidecar）**：預設將純 Apache Seata 狀態機定義（\`*.saga.yaml\` / \`*.saga.json\`）與畫布座標／Catch 錨點側車檔（\`*.saga.layout.yaml\` / \`*.saga.layout.json\`）分離儲存，開啟時自動配對組合，保持生產定義檔純淨無污染。
-- **自動跟隨 VS Code 主題與語系**：即時同步 Dark/Light 主題與繁中/英文介面，保留 YAML \`#\` 註解並支援原生 \`Ctrl+S\` / \`Ctrl+Z\` / Git Diff。
+- **Custom Editor & Split Side-by-Side Sync**: Automatically opens \`*.saga.yaml\` / \`*.saga.json\` / \`*.statemachine.*\` visually, with one-click side-by-side editing, canvas-to-code line flashing, and code-cursor-to-canvas focusing.
+- **Split Layout Sidecar (\`*.layout.yaml\` / \`*.layout.json\`)**: Keeps production Seata Saga files clean while persisting canvas coordinates and Catch anchors in a companion sibling layout file with live external change watching.
+- **Cross-File SubStateMachine Drill-Down**: Automatically indexes workspace state machines so double-clicking a \`SubStateMachine\` node drills in or scaffolds a sibling file.
+- **Problems Panel, CodeLens, JSON Schema & Snippets**: Real-time structural diagnostics, top-of-file CodeLens actions, status bar shortcut, JSON Schema autocomplete, and YAML/JSON snippets.
 
----
-
-## 快速啟動方式
-
-### 方式一：直接在瀏覽器版 VS Code 測試（免編譯）
-
-在解壓縮後的資料夾執行：
-
-\`\`\`bash
-npx @vscode/test-web --browserType=chromium --extensionDevelopmentPath=.
-\`\`\`
-
-指令會直接開啟瀏覽器版 VS Code，立即使用本擴充套件！
-
-### 方式二：安裝至 \`vscode.dev\` / \`github.dev\`
-
-1. 使用支援 CORS 的靜態伺服器啟動本資料夾（例如 \`npx serve --cors .\`，記下 HTTPS 或 localhost 位址）。
-2. 在瀏覽器開啟 \`https://vscode.dev\`。
-3. 按下 \`F1\`（或 \`Ctrl+Shift+P\`）執行 **\`Developer: Install Web Extension...\`**，貼上該位址即可載入！
-
-### 方式三：打包成 \`.vsix\` 並安裝到桌面版 VS Code / 發佈至 Marketplace
-
-\`\`\`bash
-npx @vscode/vsce package --target web
-code --install-extension seata-saga-designer-1.0.0.vsix
-\`\`\`
-
----
-
-## 設定項 (\`settings.json\`)
+## Settings (\`settings.json\`)
 
 \`\`\`json
 {
   "seataSaga.designerUrl": "${designerUrl}",
   "seataSaga.defaultFormat": "${options.defaultFormat ?? 'yaml'}",
-  "seataSaga.syncDiagnostics": true,
-  "seataSaga.autoScanSubMachines": true,
-  "seataSaga.splitLayoutFile": true
+  "seataSaga.syncDiagnostics": ${options.syncDiagnostics ?? true},
+  "seataSaga.autoScanSubMachines": ${options.autoScanSubMachines ?? true},
+  "seataSaga.splitLayoutFile": ${options.splitLayoutFile ?? true}
 }
 \`\`\`
 `;
 }
 
-export function buildVsCodeExtensionFiles(
+export function buildVsCodeExtensionVsixEntries(
   options: VsCodeExtensionOptions
 ): ZipEntryInput[] {
-  const folder = 'seata-saga-vscode-web';
   return [
     {
-      path: `${folder}/package.json`,
+      path: '[Content_Types].xml',
+      content: buildContentTypesXml(),
+    },
+    {
+      path: 'extension.vsixmanifest',
+      content: buildVsixManifestXml(options),
+    },
+    {
+      path: 'extension/package.json',
       content: buildExtensionPackageJson(options),
     },
     {
-      path: `${folder}/dist/web/extension.js`,
+      path: 'extension/dist/extension.js',
       content: buildWebExtensionBundleJs(options),
     },
     {
-      path: `${folder}/README.md`,
+      path: 'extension/schemas/seata-saga.schema.json',
+      content: buildSeataSagaJsonSchema(),
+    },
+    {
+      path: 'extension/snippets/seata-saga.code-snippets',
+      content: buildSeataSagaSnippets(),
+    },
+    {
+      path: 'extension/icon.png',
+      content: buildExtensionIconPng(),
+    },
+    {
+      path: 'extension/LICENSE.txt',
+      content: buildExtensionLicenseTxt(),
+    },
+    {
+      path: 'extension/README.md',
       content: buildExtensionReadmeMd(options),
-    },
-    {
-      path: `${folder}/.vscodeignore`,
-      content: '.vscode/**\nnode_modules/**\n*.vsix\n',
-    },
-    {
-      path: `${folder}/examples/orderFulfillment.saga.yaml`,
-      content: `# Apache Seata Saga 純邏輯定義檔（畫布座標自動分離至 orderFulfillment.saga.layout.yaml）
-Name: orderFulfillmentSaga
-Comment: Order fulfillment demo with SubStateMachine
-StartState: CreateOrder
-Version: 1.2.0
-Type: STATE_LANG
-Persist: true
-States:
-  CreateOrder:
-    Type: ServiceTask
-    ServiceName: orderService
-    ServiceMethod: create
-    ServiceType: SpringBean
-    CompensateState: CancelOrder
-    Next: PaymentSubMachine
-  CancelOrder:
-    Type: ServiceTask
-    ServiceName: orderService
-    ServiceMethod: cancel
-    ServiceType: SpringBean
-    IsForCompensation: true
-  PaymentSubMachine:
-    Type: SubStateMachine
-    StateMachineName: paymentSettlementSubSaga
-    Next: OrderSucceed
-  OrderSucceed:
-    Type: Succeed
-`,
-    },
-    {
-      path: `${folder}/examples/orderFulfillment.saga.layout.yaml`,
-      content: `# Seata Saga 畫布座標側車檔（與 orderFulfillment.saga.yaml 自動配對組合）
-SchemaVersion: "1.0"
-Type: SEATA_SAGA_LAYOUT
-StateMachineName: orderFulfillmentSaga
-Start:
-  bounds:
-    x: 64
-    y: 168
-    width: 48
-    height: 48
-States:
-  CreateOrder:
-    bounds:
-      x: 184
-      y: 155
-      width: 176
-      height: 74
-  CancelOrder:
-    bounds:
-      x: 184
-      y: 300
-      width: 176
-      height: 74
-  PaymentSubMachine:
-    bounds:
-      x: 432
-      y: 153
-      width: 188
-      height: 78
-  OrderSucceed:
-    bounds:
-      x: 696
-      y: 168
-      width: 48
-      height: 48
-`,
-    },
-    {
-      path: `${folder}/examples/paymentSettlementSubSaga.saga.yaml`,
-      content: `# 子狀態機純邏輯檔：在父畫布雙擊 PaymentSubMachine 即可自動載入並合併同目錄 .layout.yaml
-Name: paymentSettlementSubSaga
-Comment: Payment settlement sub-state machine
-StartState: FreezePaymentChannel
-Version: 1.2.0
-Type: STATE_LANG
-Persist: true
-States:
-  FreezePaymentChannel:
-    Type: ServiceTask
-    ServiceName: paymentGatewayService
-    ServiceMethod: freezeFunds
-    ServiceType: SpringBean
-    Next: PaymentSucceed
-  PaymentSucceed:
-    Type: Succeed
-`,
-    },
-    {
-      path: `${folder}/examples/paymentSettlementSubSaga.saga.layout.yaml`,
-      content: `SchemaVersion: "1.0"
-Type: SEATA_SAGA_LAYOUT
-StateMachineName: paymentSettlementSubSaga
-Start:
-  bounds:
-    x: 64
-    y: 160
-    width: 48
-    height: 48
-States:
-  FreezePaymentChannel:
-    bounds:
-      x: 184
-      y: 147
-      width: 188
-      height: 74
-  PaymentSucceed:
-    bounds:
-      x: 456
-      y: 160
-      width: 48
-      height: 48
-`,
     },
   ];
 }
 
-export function buildVsCodeExtensionZip(
+export function buildVsCodeExtensionVsix(
   options: VsCodeExtensionOptions
 ): Uint8Array {
-  return buildZipArchive(buildVsCodeExtensionFiles(options));
+  return buildZipArchive(buildVsCodeExtensionVsixEntries(options));
 }
