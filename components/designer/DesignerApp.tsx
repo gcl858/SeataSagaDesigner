@@ -5,6 +5,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import { AlertTriangle, ChevronLeft, ChevronRight, Layers, X } from 'lucide-react';
 import {
   EdgeAnchorOverride,
+  FileStorageMode,
   MockOutcome,
   NODE_DIMENSIONS,
   NodeSimulationOverride,
@@ -31,6 +32,17 @@ import {
   serializeGraphToSeataYaml,
 } from '@/lib/saga/yaml';
 import {
+  applyLayoutSidecarToGraph,
+  buildSplitExportZip,
+  collectReachableMachineNames,
+  deriveLayoutFilename,
+  extractLayoutSidecarFromGraph,
+  parseLayoutSidecarSource,
+  renameStateInLayoutYamlTemplate,
+  serializeGraphToSplitJson,
+  serializeGraphToSplitYaml,
+} from '@/lib/saga/layoutSidecar';
+import {
   commitActiveGraph,
   createWorkspaceFromTemplate,
   getActiveGraph,
@@ -47,6 +59,7 @@ import {
 import { validateSagaGraph } from '@/lib/saga/validator';
 import {
   applyImportedBundleToWorkspace,
+  applyStandaloneLayoutsToWorkspace,
   ImportedBundleResult,
   ImportedSourceFile,
   parseSeataImportBundle,
@@ -64,7 +77,7 @@ import {
   HostDiagnosticItem,
 } from '@/lib/saga/hostBridge';
 import TopHeader, { WorkspaceView } from './TopHeader';
-import WorkspaceToolbar from './WorkspaceToolbar';
+import WorkspaceToolbar, { readSelectedImportFiles } from './WorkspaceToolbar';
 import SubMachineBreadcrumb from './SubMachineBreadcrumb';
 import ElementPalette, { InteractionMode } from './ElementPalette';
 import SagaCanvas from './SagaCanvas';
@@ -169,6 +182,24 @@ function downloadBlob(filename: string, content: string, mimeType: string) {
   URL.revokeObjectURL(url);
 }
 
+function downloadBinaryBlob(
+  filename: string,
+  bytes: Uint8Array,
+  mimeType: string
+) {
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  const blob = new Blob([copy.buffer], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
 export default function DesignerApp() {
   const initialTemplate = SAGA_TEMPLATES[0];
   const [workspace, setWorkspace] = useState<SubMachineWorkspaceState>(() =>
@@ -197,7 +228,7 @@ export default function DesignerApp() {
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
   const [selectionNonce, setSelectionNonce] = useState<number>(0);
   const [sourceFormat, setSourceFormat] = useState<SourceFormat>('json');
-  const [includeLayoutInJson, setIncludeLayoutInJson] = useState<boolean>(true);
+  const [fileMode, setFileMode] = useState<FileStorageMode>('split');
   const [paletteCollapsed, setPaletteCollapsed] = useState<boolean>(false);
   const [rightPanelCollapsed, setRightPanelCollapsed] = useState<boolean>(false);
   const [validationOpen, setValidationOpen] = useState<boolean>(false);
@@ -207,15 +238,17 @@ export default function DesignerApp() {
   const [vscodeModalOpen, setVscodeModalOpen] = useState<boolean>(false);
   const [aiLayoutOpen, setAiLayoutOpen] = useState<boolean>(false);
   const [layoutFitNonce, setLayoutFitNonce] = useState<number>(0);
+  const [isFileDragOver, setIsFileDragOver] = useState<boolean>(false);
   const [importedBundleSummary, setImportedBundleSummary] =
     useState<ImportedBundleResult | null>(null);
   const [embeddedFile, setEmbeddedFile] = useState<{
     uri: string;
     fileName: string;
     format: SourceFormat;
+    layoutFileName?: string;
   } | null>(null);
   const hostBridgeRef = useRef<HostBridgeClient | null>(null);
-  const lastHostContentRef = useRef<string | null>(null);
+  const lastHostPayloadRef = useRef<string | null>(null);
   const hasInitializedEmbeddedLayoutRef = useRef<boolean>(false);
 
   // Simulation state
@@ -254,23 +287,45 @@ export default function DesignerApp() {
       if (msg.type === 'host:loadDocument') {
         if (msg.theme) setDarkMode(msg.theme === 'dark');
         if (msg.locale) setLocale(msg.locale);
+        if (msg.splitLayoutFile !== undefined) {
+          setFileMode(msg.splitLayoutFile ? 'split' : 'combined');
+        }
         if (!hasInitializedEmbeddedLayoutRef.current) {
           hasInitializedEmbeddedLayoutRef.current = true;
           if (typeof window !== 'undefined' && window.innerWidth < 1100) {
             setPaletteCollapsed(true);
           }
         }
-        lastHostContentRef.current = msg.content;
+        lastHostPayloadRef.current = `${msg.content}::${msg.layoutContent ?? ''}`;
         setSourceFormat(msg.format);
         setEmbeddedFile({
           uri: msg.uri,
           fileName: msg.fileName,
           format: msg.format,
+          layoutFileName:
+            msg.layoutFileName ?? deriveLayoutFilename(msg.fileName, msg.format),
         });
 
         try {
           const parsedRoot = parseSeataSourceToGraph(msg.content, msg.format);
-          const rootGraph = parsedRoot.graph;
+          let rootGraph = parsedRoot.graph;
+          if (msg.layoutContent && msg.layoutContent.trim()) {
+            try {
+              const parsedLayout = parseLayoutSidecarSource(
+                msg.layoutContent,
+                msg.layoutFormat
+              );
+              rootGraph = applyLayoutSidecarToGraph(
+                rootGraph,
+                parsedLayout.sidecar,
+                parsedLayout.detectedFormat === 'yaml'
+                  ? msg.layoutContent
+                  : undefined
+              ).graph;
+            } catch {
+              // Ignore malformed sidecar while user is editing it
+            }
+          }
           const rootName = rootGraph.meta.name || 'seataStateMachine';
 
           const nextRegistry: Record<string, SagaGraph> = {};
@@ -285,8 +340,26 @@ export default function DesignerApp() {
                   sub.content,
                   sub.format
                 );
-                const subKey = subParsed.graph.meta.name || sub.name;
-                nextRegistry[subKey] = subParsed.graph;
+                let subGraph = subParsed.graph;
+                if (sub.layoutContent && sub.layoutContent.trim()) {
+                  try {
+                    const subLayout = parseLayoutSidecarSource(
+                      sub.layoutContent,
+                      sub.layoutFormat
+                    );
+                    subGraph = applyLayoutSidecarToGraph(
+                      subGraph,
+                      subLayout.sidecar,
+                      subLayout.detectedFormat === 'yaml'
+                        ? sub.layoutContent
+                        : undefined
+                    ).graph;
+                  } catch {
+                    // Ignore malformed sub-machine layout sidecar
+                  }
+                }
+                const subKey = subGraph.meta.name || sub.name;
+                nextRegistry[subKey] = subGraph;
               } catch {
                 // Skip invalid workspace sub-machine files cleanly
               }
@@ -383,25 +456,41 @@ export default function DesignerApp() {
       if (result.created && hostBridgeRef.current?.isEmbedded) {
         const createdGraph = result.workspace.registry[result.targetName];
         if (createdGraph) {
-          const createdContent =
-            sourceFormat === 'yaml'
-              ? serializeGraphToSeataYaml(createdGraph, {
-                  includeLayout: includeLayoutInJson,
-                })
-              : JSON.stringify(
-                  serializeGraphToSeataJson(createdGraph, {
-                    includeLayout: includeLayoutInJson,
-                  }),
-                  null,
-                  2
-                );
-          hostBridgeRef.current.send({
-            type: 'designer:updateSubMachine',
-            machineName: result.targetName,
-            content: createdContent,
-            format: sourceFormat,
-            created: true,
-          });
+          if (fileMode === 'split') {
+            const splitOut =
+              sourceFormat === 'yaml'
+                ? serializeGraphToSplitYaml(createdGraph)
+                : serializeGraphToSplitJson(createdGraph);
+            hostBridgeRef.current.send({
+              type: 'designer:updateSubMachine',
+              machineName: result.targetName,
+              content: splitOut.logicText,
+              format: sourceFormat,
+              layoutContent: splitOut.layoutText,
+              layoutFormat: sourceFormat,
+              created: true,
+            });
+          } else {
+            const createdContent =
+              sourceFormat === 'yaml'
+                ? serializeGraphToSeataYaml(createdGraph, {
+                    includeLayout: true,
+                  })
+                : JSON.stringify(
+                    serializeGraphToSeataJson(createdGraph, {
+                      includeLayout: true,
+                    }),
+                    null,
+                    2
+                  );
+            hostBridgeRef.current.send({
+              type: 'designer:updateSubMachine',
+              machineName: result.targetName,
+              content: createdContent,
+              format: sourceFormat,
+              created: true,
+            });
+          }
         }
       }
 
@@ -415,7 +504,7 @@ export default function DesignerApp() {
             : `Opened sub-state machine "${result.targetName}"`
       );
     },
-    [workspace, locale, showNotice, sourceFormat, includeLayoutInJson]
+    [workspace, locale, showNotice, sourceFormat, fileMode]
   );
 
   const handleNavigateToStackIndex = useCallback(
@@ -488,18 +577,22 @@ export default function DesignerApp() {
     [validationIssues]
   );
 
-  const serializedJsonText = useMemo(() => {
-    const obj = serializeGraphToSeataJson(graph, {
-      includeLayout: includeLayoutInJson,
-    });
-    return JSON.stringify(obj, null, 2);
-  }, [graph, includeLayoutInJson]);
+  const splitJson = useMemo(() => serializeGraphToSplitJson(graph), [graph]);
+  const splitYaml = useMemo(() => serializeGraphToSplitYaml(graph), [graph]);
 
-  const serializedYamlText = useMemo(() => {
-    return serializeGraphToSeataYaml(graph, {
-      includeLayout: includeLayoutInJson,
-    });
-  }, [graph, includeLayoutInJson]);
+  const combinedJsonText = useMemo(() => {
+    const obj = serializeGraphToSeataJson(graph, { includeLayout: true });
+    return JSON.stringify(obj, null, 2);
+  }, [graph]);
+
+  const combinedYamlText = useMemo(() => {
+    return serializeGraphToSeataYaml(graph, { includeLayout: true });
+  }, [graph]);
+
+  const reachableMachineNames = useMemo(
+    () => collectReachableMachineNames(workspace.registry, activeMachineName),
+    [workspace.registry, activeMachineName]
+  );
 
   const handleSelectTemplate = (templateId: string) => {
     const tpl = SAGA_TEMPLATES.find((item) => item.id === templateId);
@@ -717,6 +810,11 @@ export default function DesignerApp() {
             nodeId,
             trimmed
           ),
+          layoutYamlTemplate: renameStateInLayoutYamlTemplate(
+            prev.layoutYamlTemplate,
+            nodeId,
+            trimmed
+          ),
         };
       });
       if (trimmed) setSelectedNodeId(trimmed);
@@ -865,7 +963,88 @@ export default function DesignerApp() {
     [commitGraph, locale, showNotice]
   );
 
-  const handleApplySource = useCallback(
+  // Apply edits from the pure State Machine Logic editor (preserving current canvas coordinates!)
+  const handleApplyLogicSource = useCallback(
+    (
+      raw: string,
+      hint?: SourceFormat
+    ): { ok: boolean; error?: string; detectedFormat?: SourceFormat } => {
+      try {
+        const { graph: parsedGraph, detectedFormat } = parseSeataSourceToGraph(
+          raw,
+          hint
+        );
+        commitGraph((prev) => {
+          const existingSidecar = extractLayoutSidecarFromGraph(prev);
+          const merged = applyLayoutSidecarToGraph(
+            parsedGraph,
+            existingSidecar,
+            prev.layoutYamlTemplate
+          );
+          return {
+            ...merged.graph,
+            yamlTemplate:
+              detectedFormat === 'yaml'
+                ? parsedGraph.yamlTemplate
+                : prev.yamlTemplate,
+          };
+        });
+        setSelectedNodeId(null);
+        setSelectedEdgeId(null);
+        setSelectedTemplateId('custom');
+        showNotice(
+          locale === 'zh-TW'
+            ? `已同步狀態機定義 (${detectedFormat.toUpperCase()}) 並保留現有畫布座標。`
+            : `Synced state machine (${detectedFormat.toUpperCase()}) while preserving canvas layout.`
+        );
+        return { ok: true, detectedFormat };
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : 'Invalid syntax',
+        };
+      }
+    },
+    [commitGraph, locale, showNotice]
+  );
+
+  // Apply edits from the standalone Canvas Layout Sidecar editor (preserving all business logic!)
+  const handleApplyLayoutSource = useCallback(
+    (
+      raw: string,
+      hint?: SourceFormat
+    ): { ok: boolean; error?: string } => {
+      try {
+        const { sidecar, detectedFormat } = parseLayoutSidecarSource(raw, hint);
+        let matchedCount = 0;
+        commitGraph((prev) => {
+          const applied = applyLayoutSidecarToGraph(
+            prev,
+            sidecar,
+            detectedFormat === 'yaml' ? raw : prev.layoutYamlTemplate
+          );
+          matchedCount = applied.matchedStates;
+          return applied.graph;
+        });
+        setSelectedTemplateId('custom');
+        showNotice(
+          locale === 'zh-TW'
+            ? `已套用畫布座標檔 (${detectedFormat.toUpperCase()}，更新 ${matchedCount} 個節點座標)。`
+            : `Applied layout sidecar (${detectedFormat.toUpperCase()}, ${matchedCount} state(s) updated).`
+        );
+        return { ok: true };
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : 'Invalid layout sidecar',
+        };
+      }
+    },
+    [commitGraph, locale, showNotice]
+  );
+
+  // Apply edits from Legacy Combined single-file editor
+  const handleApplyCombinedSource = useCallback(
     (
       raw: string,
       hint?: SourceFormat
@@ -881,6 +1060,7 @@ export default function DesignerApp() {
             detectedFormat === 'yaml'
               ? nextGraph.yamlTemplate
               : prev.yamlTemplate,
+          layoutYamlTemplate: prev.layoutYamlTemplate,
         }));
         setSelectedNodeId(null);
         setSelectedEdgeId(null);
@@ -906,6 +1086,38 @@ export default function DesignerApp() {
       if (files.length === 0) return;
 
       const bundle = parseSeataImportBundle(files, availableMachineNames);
+
+      // Case 1: User imported standalone `.layout.json` / `.layout.yaml` file(s) onto existing workspace
+      if (bundle.machines.length === 0 && bundle.unpairedLayouts.length > 0) {
+        const { workspace: updatedWs, applied } =
+          applyStandaloneLayoutsToWorkspace(
+            workspace,
+            bundle.unpairedLayouts,
+            activeMachineName
+          );
+        if (applied.length > 0) {
+          setWorkspace(updatedWs);
+          setLayoutFitNonce((n) => n + 1);
+          const first = applied[0];
+          showNotice(
+            applied.length === 1
+              ? locale === 'zh-TW'
+                ? `已自動套用畫布座標檔 ${first.layoutFilename} 至「${first.targetMachineName}」（匹配 ${first.matchedStates} 個節點）。`
+                : `Applied layout file ${first.layoutFilename} to "${first.targetMachineName}" (${first.matchedStates} states matched).`
+              : locale === 'zh-TW'
+                ? `已套用 ${applied.length} 份畫布座標檔至對應狀態機。`
+                : `Applied ${applied.length} layout sidecar file(s) to workspace machines.`
+          );
+          return;
+        }
+        showNotice(
+          locale === 'zh-TW'
+            ? `已讀取座標檔，但工作區中找不到對應狀態機（請連同狀態機定義檔一起匯入）。`
+            : `Layout file parsed, but no matching state machine found in workspace. Import it together with the state machine file.`
+        );
+        return;
+      }
+
       if (bundle.machines.length === 0 || !bundle.rootMachineName) {
         const firstErr = bundle.errors[0];
         showNotice(
@@ -927,6 +1139,7 @@ export default function DesignerApp() {
 
       if (
         bundle.machines.length >= 2 ||
+        bundle.pairedLayoutCount > 0 ||
         bundle.errors.length > 0 ||
         bundle.missingReferences.length > 0
       ) {
@@ -937,21 +1150,41 @@ export default function DesignerApp() {
 
       if (bundle.machines.length === 1) {
         const only = bundle.machines[0];
+        const layoutSuffixZh =
+          only.layoutSource === 'sidecar' && only.layoutFilename
+            ? `，並自動組合座標檔 ${only.layoutFilename}`
+            : only.autoLaidOut
+              ? '（無座標檔，已自動排版）'
+              : '';
+        const layoutSuffixEn =
+          only.layoutSource === 'sidecar' && only.layoutFilename
+            ? ` + paired layout ${only.layoutFilename}`
+            : only.autoLaidOut
+              ? ' (auto-laid out)'
+              : '';
         showNotice(
           locale === 'zh-TW'
-            ? `已匯入 ${only.graph.meta.name}（${only.detectedFormat.toUpperCase()}）${bundle.errors.length > 0 ? `，另有 ${bundle.errors.length} 個檔案解析失敗` : ''}。`
-            : `Imported ${only.graph.meta.name} (${only.detectedFormat.toUpperCase()})${bundle.errors.length > 0 ? ` (${bundle.errors.length} file error(s))` : ''}.`
+            ? `已匯入 ${only.graph.meta.name}（${only.detectedFormat.toUpperCase()}）${layoutSuffixZh}${bundle.errors.length > 0 ? `，另有 ${bundle.errors.length} 檔失敗` : ''}。`
+            : `Imported ${only.graph.meta.name} (${only.detectedFormat.toUpperCase()})${layoutSuffixEn}${bundle.errors.length > 0 ? ` (${bundle.errors.length} error(s))` : ''}.`
         );
       } else {
         const childCount = bundle.linkedChildNames.length;
+        const layoutPairNoteZh =
+          bundle.pairedLayoutCount > 0
+            ? `，自動組合 ${bundle.pairedLayoutCount} 份座標檔`
+            : '';
+        const layoutPairNoteEn =
+          bundle.pairedLayoutCount > 0
+            ? `, auto-combined ${bundle.pairedLayoutCount} layout file(s)`
+            : '';
         showNotice(
           locale === 'zh-TW'
-            ? `已一次匯入 ${bundle.machines.length} 個狀態機（父流程：${bundle.rootMachineName}${childCount > 0 ? `，已自動連結 ${childCount} 個子流程` : ''}）${bundle.errors.length > 0 ? `；${bundle.errors.length} 個檔案解析失敗` : ''}。`
-            : `Imported ${bundle.machines.length} state machines (Parent: ${bundle.rootMachineName}${childCount > 0 ? `, linked ${childCount} sub-machine(s)` : ''})${bundle.errors.length > 0 ? `; ${bundle.errors.length} file error(s)` : ''}.`
+            ? `已匯入 ${bundle.machines.length} 個狀態機（父流程：${bundle.rootMachineName}${childCount > 0 ? `，已連結 ${childCount} 個子流程` : ''}${layoutPairNoteZh}）${bundle.errors.length > 0 ? `；${bundle.errors.length} 檔失敗` : ''}。`
+            : `Imported ${bundle.machines.length} state machines (Root: ${bundle.rootMachineName}${childCount > 0 ? `, ${childCount} sub-machine(s)` : ''}${layoutPairNoteEn})${bundle.errors.length > 0 ? `; ${bundle.errors.length} error(s)` : ''}.`
         );
       }
     },
-    [availableMachineNames, locale, showNotice]
+    [availableMachineNames, workspace, activeMachineName, locale, showNotice]
   );
 
   const handleSelectImportedMachine = useCallback((machineName: string) => {
@@ -967,43 +1200,197 @@ export default function DesignerApp() {
     setLayoutFitNonce((n) => n + 1);
   }, []);
 
-  const handleExportJson = useCallback(() => {
-    const filename = `${graph.meta.name || 'seata-saga-statemachine'}.json`;
-    if (hostBridgeRef.current?.isEmbedded) {
-      hostBridgeRef.current.send({
-        type: 'designer:exportFile',
-        fileName: filename,
-        content: serializedJsonText,
-        mimeType: 'application/json',
-      });
-    } else {
-      downloadBlob(filename, serializedJsonText, 'application/json');
-    }
-    showNotice(
-      locale === 'zh-TW' ? `已匯出 ${filename}` : `Exported ${filename}`
-    );
-  }, [graph.meta.name, serializedJsonText, locale, showNotice]);
+  const getSplitOutputForFormat = useCallback(
+    (fmt: SourceFormat) => (fmt === 'yaml' ? splitYaml : splitJson),
+    [splitYaml, splitJson]
+  );
 
-  const handleExportYaml = useCallback(() => {
-    const filename = `${graph.meta.name || 'seata-saga-statemachine'}.yaml`;
-    if (hostBridgeRef.current?.isEmbedded) {
-      hostBridgeRef.current.send({
-        type: 'designer:exportFile',
-        fileName: filename,
-        content: serializedYamlText,
-        mimeType: 'application/x-yaml;charset=utf-8',
-      });
-    } else {
-      downloadBlob(
-        filename,
-        serializedYamlText,
-        'application/x-yaml;charset=utf-8'
+  const handleExportSplitZip = useCallback(
+    (fmt: SourceFormat) => {
+      const splitOut = getSplitOutputForFormat(fmt);
+      const mimeType =
+        fmt === 'yaml'
+          ? 'application/x-yaml;charset=utf-8'
+          : 'application/json';
+
+      if (hostBridgeRef.current?.isEmbedded) {
+        hostBridgeRef.current.send({
+          type: 'designer:exportSplitFiles',
+          files: [
+            {
+              fileName: splitOut.logicFileName,
+              content: splitOut.logicText,
+              mimeType,
+            },
+            {
+              fileName: splitOut.layoutFileName,
+              content: splitOut.layoutText,
+              mimeType,
+            },
+          ],
+        });
+      } else {
+        const zipBytes = buildSplitExportZip([graph], fmt);
+        const zipName = `${graph.meta.name || 'seata-saga-statemachine'}-${fmt}-split.zip`;
+        downloadBinaryBlob(zipName, zipBytes, 'application/zip');
+      }
+
+      showNotice(
+        locale === 'zh-TW'
+          ? `已自動拆分匯出：${splitOut.logicFileName} + ${splitOut.layoutFileName}`
+          : `Exported split pair: ${splitOut.logicFileName} + ${splitOut.layoutFileName}`
       );
+    },
+    [graph, getSplitOutputForFormat, locale, showNotice]
+  );
+
+  const handleExportSplitPairFiles = useCallback(
+    (fmt: SourceFormat) => {
+      const splitOut = getSplitOutputForFormat(fmt);
+      const mimeType =
+        fmt === 'yaml'
+          ? 'application/x-yaml;charset=utf-8'
+          : 'application/json';
+
+      if (hostBridgeRef.current?.isEmbedded) {
+        hostBridgeRef.current.send({
+          type: 'designer:exportSplitFiles',
+          files: [
+            {
+              fileName: splitOut.logicFileName,
+              content: splitOut.logicText,
+              mimeType,
+            },
+            {
+              fileName: splitOut.layoutFileName,
+              content: splitOut.layoutText,
+              mimeType,
+            },
+          ],
+        });
+      } else {
+        downloadBlob(splitOut.logicFileName, splitOut.logicText, mimeType);
+        window.setTimeout(() => {
+          downloadBlob(splitOut.layoutFileName, splitOut.layoutText, mimeType);
+        }, 180);
+      }
+
+      showNotice(
+        locale === 'zh-TW'
+          ? `已分別下載：${splitOut.logicFileName} 與 ${splitOut.layoutFileName}`
+          : `Downloaded ${splitOut.logicFileName} & ${splitOut.layoutFileName}`
+      );
+    },
+    [getSplitOutputForFormat, locale, showNotice]
+  );
+
+  const handleExportProjectZip = useCallback(
+    (fmt: SourceFormat) => {
+      const graphs = reachableMachineNames
+        .map((name) => workspace.registry[name])
+        .filter((g): g is SagaGraph => Boolean(g));
+      if (graphs.length === 0) return;
+
+      const zipBytes = buildSplitExportZip(graphs, fmt);
+      const zipName = `${graph.meta.name || 'seata-saga-project'}-bundle-${fmt}.zip`;
+      downloadBinaryBlob(zipName, zipBytes, 'application/zip');
+
+      showNotice(
+        locale === 'zh-TW'
+          ? `已打包完整專案 ${zipName}（${graphs.length} 個狀態機拆分共 ${graphs.length * 2} 檔）。`
+          : `Exported project bundle ${zipName} (${graphs.length} machines split into ${graphs.length * 2} files).`
+      );
+    },
+    [reachableMachineNames, workspace.registry, graph.meta.name, locale, showNotice]
+  );
+
+  const handleExportLogicOnly = useCallback(
+    (fmt: SourceFormat) => {
+      const splitOut = getSplitOutputForFormat(fmt);
+      const mimeType =
+        fmt === 'yaml'
+          ? 'application/x-yaml;charset=utf-8'
+          : 'application/json';
+      if (hostBridgeRef.current?.isEmbedded) {
+        hostBridgeRef.current.send({
+          type: 'designer:exportFile',
+          fileName: splitOut.logicFileName,
+          content: splitOut.logicText,
+          mimeType,
+        });
+      } else {
+        downloadBlob(splitOut.logicFileName, splitOut.logicText, mimeType);
+      }
+      showNotice(
+        locale === 'zh-TW'
+          ? `已匯出純狀態機定義 ${splitOut.logicFileName}`
+          : `Exported state machine ${splitOut.logicFileName}`
+      );
+    },
+    [getSplitOutputForFormat, locale, showNotice]
+  );
+
+  const handleExportLayoutOnly = useCallback(
+    (fmt: SourceFormat) => {
+      const splitOut = getSplitOutputForFormat(fmt);
+      const mimeType =
+        fmt === 'yaml'
+          ? 'application/x-yaml;charset=utf-8'
+          : 'application/json';
+      if (hostBridgeRef.current?.isEmbedded) {
+        hostBridgeRef.current.send({
+          type: 'designer:exportFile',
+          fileName: splitOut.layoutFileName,
+          content: splitOut.layoutText,
+          mimeType,
+        });
+      } else {
+        downloadBlob(splitOut.layoutFileName, splitOut.layoutText, mimeType);
+      }
+      showNotice(
+        locale === 'zh-TW'
+          ? `已匯出畫布座標檔 ${splitOut.layoutFileName}`
+          : `Exported layout sidecar ${splitOut.layoutFileName}`
+      );
+    },
+    [getSplitOutputForFormat, locale, showNotice]
+  );
+
+  const handleExportCombined = useCallback(
+    (fmt: SourceFormat) => {
+      const ext = fmt === 'yaml' ? 'yaml' : 'json';
+      const content = fmt === 'yaml' ? combinedYamlText : combinedJsonText;
+      const mimeType =
+        fmt === 'yaml'
+          ? 'application/x-yaml;charset=utf-8'
+          : 'application/json';
+      const filename = `${graph.meta.name || 'seata-saga-statemachine'}.${ext}`;
+      if (hostBridgeRef.current?.isEmbedded) {
+        hostBridgeRef.current.send({
+          type: 'designer:exportFile',
+          fileName: filename,
+          content,
+          mimeType,
+        });
+      } else {
+        downloadBlob(filename, content, mimeType);
+      }
+      showNotice(
+        locale === 'zh-TW'
+          ? `已匯出相容單檔 ${filename}`
+          : `Exported combined file ${filename}`
+      );
+    },
+    [graph.meta.name, combinedYamlText, combinedJsonText, locale, showNotice]
+  );
+
+  const handlePrimaryExport = useCallback(() => {
+    if (fileMode === 'combined') {
+      handleExportCombined(sourceFormat);
+    } else {
+      handleExportSplitZip(sourceFormat);
     }
-    showNotice(
-      locale === 'zh-TW' ? `已匯出 ${filename}` : `Exported ${filename}`
-    );
-  }, [graph.meta.name, serializedYamlText, locale, showNotice]);
+  }, [fileMode, sourceFormat, handleExportCombined, handleExportSplitZip]);
 
   const handleExportSvg = useCallback(() => {
     const svg = exportGraphToSvg(graph);
@@ -1115,32 +1502,54 @@ export default function DesignerApp() {
     return null;
   }, [selectedNode, selectedEdge]);
 
-  const activeSourceText =
-    sourceFormat === 'yaml' ? serializedYamlText : serializedJsonText;
+  const activeSplitOutput = sourceFormat === 'yaml' ? splitYaml : splitJson;
+  const activeCombinedText =
+    sourceFormat === 'yaml' ? combinedYamlText : combinedJsonText;
+  const activeLogicSourceText =
+    fileMode === 'split' ? activeSplitOutput.logicText : activeCombinedText;
+  const activeLayoutSourceText =
+    fileMode === 'split' ? activeSplitOutput.layoutText : '';
 
-  // Outbound VS Code Host sync: edited document / sub-machine (debounced, loop-safe)
+  // Outbound VS Code Host sync: edited document / sub-machine + sidecar layout (debounced, loop-safe)
   useEffect(() => {
     if (!embeddedFile || !hostBridgeRef.current?.isEmbedded) return;
-    if (activeSourceText === lastHostContentRef.current) return;
+    const payloadKey = `${activeLogicSourceText}::${activeLayoutSourceText}`;
+    if (payloadKey === lastHostPayloadRef.current) return;
 
     const isRootMachine = workspace.navStack.length === 1;
     const machineName = graph.meta.name || activeMachineName;
     const timer = window.setTimeout(() => {
       if (!hostBridgeRef.current?.isEmbedded) return;
-      lastHostContentRef.current = activeSourceText;
+      lastHostPayloadRef.current = payloadKey;
+      const layoutExtras =
+        fileMode === 'split'
+          ? {
+              layoutContent: activeLayoutSourceText,
+              layoutFormat: sourceFormat,
+              layoutFileName:
+                embeddedFile.layoutFileName ?? activeSplitOutput.layoutFileName,
+            }
+          : {};
       if (isRootMachine) {
         hostBridgeRef.current.send({
           type: 'designer:updateDocument',
-          content: activeSourceText,
+          content: activeLogicSourceText,
           format: sourceFormat,
           machineName,
+          ...layoutExtras,
         });
       } else {
         hostBridgeRef.current.send({
           type: 'designer:updateSubMachine',
           machineName,
-          content: activeSourceText,
+          content: activeLogicSourceText,
           format: sourceFormat,
+          ...(fileMode === 'split'
+            ? {
+                layoutContent: activeLayoutSourceText,
+                layoutFormat: sourceFormat,
+              }
+            : {}),
         });
       }
     }, 240);
@@ -1148,7 +1557,10 @@ export default function DesignerApp() {
     return () => window.clearTimeout(timer);
   }, [
     embeddedFile,
-    activeSourceText,
+    activeLogicSourceText,
+    activeLayoutSourceText,
+    activeSplitOutput.layoutFileName,
+    fileMode,
     sourceFormat,
     workspace.navStack.length,
     graph.meta.name,
@@ -1163,7 +1575,7 @@ export default function DesignerApp() {
       if (issue.nodeId) {
         const node = graph.nodes.find((n) => n.id === issue.nodeId);
         if (node) {
-          range = locateSelectionInSource(activeSourceText, sourceFormat, {
+          range = locateSelectionInSource(activeLogicSourceText, sourceFormat, {
             kind: 'node',
             nodeId: node.id,
             nodeName: node.name,
@@ -1172,7 +1584,7 @@ export default function DesignerApp() {
       } else if (issue.edgeId) {
         const edge = graph.edges.find((e) => e.id === issue.edgeId);
         if (edge) {
-          range = locateSelectionInSource(activeSourceText, sourceFormat, {
+          range = locateSelectionInSource(activeLogicSourceText, sourceFormat, {
             kind: 'edge',
             edgeId: edge.id,
             source: edge.source,
@@ -1199,7 +1611,7 @@ export default function DesignerApp() {
     validationIssues,
     graph.nodes,
     graph.edges,
-    activeSourceText,
+    activeLogicSourceText,
     sourceFormat,
     locale,
   ]);
@@ -1215,7 +1627,7 @@ export default function DesignerApp() {
       return;
     }
     const range = locateSelectionInSource(
-      activeSourceText,
+      activeLogicSourceText,
       sourceFormat,
       sourceLocateTarget
     );
@@ -1230,12 +1642,89 @@ export default function DesignerApp() {
     embeddedFile,
     sourceLocateTarget,
     selectionNonce,
-    activeSourceText,
+    activeLogicSourceText,
     sourceFormat,
   ]);
 
+  const handleWorkspaceDragOver = useCallback(
+    (e: React.DragEvent<HTMLDivElement>) => {
+      const types = Array.from(e.dataTransfer.types);
+      if (types.includes('Files') && !types.includes('application/seata-node-type')) {
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'copy';
+        setIsFileDragOver(true);
+      }
+    },
+    []
+  );
+
+  const handleWorkspaceDragLeave = useCallback(
+    (e: React.DragEvent<HTMLDivElement>) => {
+      if (e.currentTarget === e.target) {
+        setIsFileDragOver(false);
+      }
+    },
+    []
+  );
+
+  const handleWorkspaceDrop = useCallback(
+    async (e: React.DragEvent<HTMLDivElement>) => {
+      const types = Array.from(e.dataTransfer.types);
+      if (!types.includes('Files') || types.includes('application/seata-node-type')) {
+        return;
+      }
+      e.preventDefault();
+      setIsFileDragOver(false);
+      const dropped = Array.from(e.dataTransfer.files);
+      if (dropped.length === 0) return;
+      const entries = await readSelectedImportFiles(dropped);
+      if (entries.length > 0) {
+        handleImportFiles(entries);
+      }
+    },
+    [handleImportFiles]
+  );
+
+  const primaryExportLabel =
+    fileMode === 'split'
+      ? `${UI_COPY[locale].exportSplitBundle} (${sourceFormat.toUpperCase()})`
+      : sourceFormat === 'yaml'
+        ? UI_COPY[locale].exportYaml
+        : UI_COPY[locale].exportJson;
+
+  const primaryExportTitle =
+    fileMode === 'split'
+      ? locale === 'zh-TW'
+        ? `自動拆分匯出 ${activeSplitOutput.logicFileName} + ${activeSplitOutput.layoutFileName}`
+        : `Auto-split export: ${activeSplitOutput.logicFileName} + ${activeSplitOutput.layoutFileName}`
+      : undefined;
+
   return (
-    <div className="h-screen w-screen flex flex-col overflow-hidden bg-slate-50 dark:bg-slate-950">
+    <div
+      onDragOver={handleWorkspaceDragOver}
+      onDragLeave={handleWorkspaceDragLeave}
+      onDrop={handleWorkspaceDrop}
+      className="h-screen w-screen flex flex-col overflow-hidden bg-slate-50 dark:bg-slate-950 relative"
+    >
+      {isFileDragOver && (
+        <div
+          data-testid="file-drop-overlay"
+          onDragLeave={() => setIsFileDragOver(false)}
+          className="fixed inset-0 z-50 bg-blue-600/15 dark:bg-blue-500/20 backdrop-blur-[2px] flex items-center justify-center p-6 pointer-events-none"
+        >
+          <div className="px-6 py-4 rounded-xl bg-white dark:bg-slate-900 border-2 border-dashed border-blue-500 shadow-xl text-center">
+            <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+              {locale === 'zh-TW'
+                ? '放開滑鼠以匯入並自動組合狀態機與畫布座標檔'
+                : 'Drop files to import and auto-combine state machines & layout sidecars'}
+            </p>
+            <p className="mt-1 text-xs font-mono text-slate-500 dark:text-slate-400">
+              .json · .yaml · .layout.json · .layout.yaml · .zip
+            </p>
+          </div>
+        </div>
+      )}
+
       <TopHeader
         activeView={activeView}
         onChangeView={(view) => {
@@ -1245,7 +1734,9 @@ export default function DesignerApp() {
             setActiveSimStepIdx(null);
           }
         }}
-        onExportJson={handleExportJson}
+        onPrimaryExport={handlePrimaryExport}
+        primaryExportLabel={primaryExportLabel}
+        primaryExportTitle={primaryExportTitle}
         locale={locale}
       />
 
@@ -1254,6 +1745,8 @@ export default function DesignerApp() {
         machineVersion={graph.meta.version}
         nodeCount={graph.nodes.filter((n) => n.type !== 'StartState').length}
         edgeCount={graph.edges.length}
+        reachableMachineCount={reachableMachineNames.length}
+        sourceFormat={sourceFormat}
         selectedTemplateId={selectedTemplateId}
         onSelectTemplate={handleSelectTemplate}
         canUndo={past.length > 0}
@@ -1264,7 +1757,12 @@ export default function DesignerApp() {
         onAutoLayout={handleAutoLayout}
         onOpenAiLayout={() => setAiLayoutOpen(true)}
         onImportFiles={handleImportFiles}
-        onExportYaml={handleExportYaml}
+        onExportSplitZip={handleExportSplitZip}
+        onExportSplitPairFiles={handleExportSplitPairFiles}
+        onExportProjectZip={handleExportProjectZip}
+        onExportLogicOnly={handleExportLogicOnly}
+        onExportLayoutOnly={handleExportLayoutOnly}
+        onExportCombined={handleExportCombined}
         onExportSvg={handleExportSvg}
         errorCount={errorCount}
         warningCount={warningCount}
@@ -1297,8 +1795,8 @@ export default function DesignerApp() {
               <Layers className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" />
               <span>
                 {locale === 'zh-TW'
-                  ? `多檔父子匯入（${importedBundleSummary.machines.length} 個狀態機）：`
-                  : `Imported Bundle (${importedBundleSummary.machines.length} machines):`}
+                  ? `匯入摘要（${importedBundleSummary.machines.length} 狀態機${importedBundleSummary.pairedLayoutCount > 0 ? ` · 已組合 ${importedBundleSummary.pairedLayoutCount} 份座標檔` : ''}）：`
+                  : `Imported (${importedBundleSummary.machines.length} machine${importedBundleSummary.machines.length > 1 ? 's' : ''}${importedBundleSummary.pairedLayoutCount > 0 ? ` · ${importedBundleSummary.pairedLayoutCount} paired layout` : ''}):`}
               </span>
             </span>
 
@@ -1307,13 +1805,18 @@ export default function DesignerApp() {
               const isRoot = name === importedBundleSummary.rootMachineName;
               const isChild = importedBundleSummary.linkedChildNames.includes(name);
               const isActive = activeMachineName === name;
+              const layoutTip = entry.layoutFilename
+                ? ` + ${entry.layoutFilename}`
+                : entry.autoLaidOut
+                  ? ' (auto-layout)'
+                  : '';
               return (
                 <button
                   key={name}
                   type="button"
                   data-testid={`imported-machine-${name}`}
                   onClick={() => handleSelectImportedMachine(name)}
-                  title={`${entry.filename} (${entry.detectedFormat.toUpperCase()})`}
+                  title={`${entry.filename} (${entry.detectedFormat.toUpperCase()})${layoutTip}`}
                   className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border font-mono text-[11px] transition-colors cursor-pointer ${
                     isActive
                       ? 'bg-sky-600 text-white border-sky-600 font-semibold'
@@ -1334,6 +1837,11 @@ export default function DesignerApp() {
                           : 'Flow'}
                   </span>
                   <span>{name}</span>
+                  {entry.layoutSource === 'sidecar' && (
+                    <span className="font-sans text-[10px] opacity-80">
+                      +layout
+                    </span>
+                  )}
                 </button>
               );
             })}
@@ -1517,19 +2025,23 @@ export default function DesignerApp() {
                   <JsonEditorPanel
                     format={sourceFormat}
                     onChangeFormat={setSourceFormat}
-                    sourceText={
-                      sourceFormat === 'yaml'
-                        ? serializedYamlText
-                        : serializedJsonText
+                    fileMode={fileMode}
+                    onChangeFileMode={setFileMode}
+                    logicText={activeSplitOutput.logicText}
+                    layoutText={activeSplitOutput.layoutText}
+                    combinedText={activeCombinedText}
+                    logicFileName={activeSplitOutput.logicFileName}
+                    layoutFileName={activeSplitOutput.layoutFileName}
+                    onApplyLogicSource={handleApplyLogicSource}
+                    onApplyLayoutSource={handleApplyLayoutSource}
+                    onApplyCombinedSource={handleApplyCombinedSource}
+                    onExportLogicOnly={() => handleExportLogicOnly(sourceFormat)}
+                    onExportLayoutOnly={() =>
+                      handleExportLayoutOnly(sourceFormat)
                     }
-                    includeLayout={includeLayoutInJson}
-                    onToggleIncludeLayout={setIncludeLayoutInJson}
-                    onApplySource={handleApplySource}
-                    onExportCurrent={
-                      sourceFormat === 'yaml'
-                        ? handleExportYaml
-                        : handleExportJson
-                    }
+                    onExportSplitZip={() => handleExportSplitZip(sourceFormat)}
+                    onExportCombined={() => handleExportCombined(sourceFormat)}
+                    displayLayout="tabbed"
                     locateTarget={sourceLocateTarget}
                     locateNonce={selectionNonce}
                     locale={locale}
@@ -1559,21 +2071,25 @@ export default function DesignerApp() {
         )}
 
         {activeView === 'json' && (
-          <div className="flex-1 h-full">
+          <div className="flex-1 h-full min-w-0">
             <JsonEditorPanel
               format={sourceFormat}
               onChangeFormat={setSourceFormat}
-              sourceText={
-                sourceFormat === 'yaml'
-                  ? serializedYamlText
-                  : serializedJsonText
-              }
-              includeLayout={includeLayoutInJson}
-              onToggleIncludeLayout={setIncludeLayoutInJson}
-              onApplySource={handleApplySource}
-              onExportCurrent={
-                sourceFormat === 'yaml' ? handleExportYaml : handleExportJson
-              }
+              fileMode={fileMode}
+              onChangeFileMode={setFileMode}
+              logicText={activeSplitOutput.logicText}
+              layoutText={activeSplitOutput.layoutText}
+              combinedText={activeCombinedText}
+              logicFileName={activeSplitOutput.logicFileName}
+              layoutFileName={activeSplitOutput.layoutFileName}
+              onApplyLogicSource={handleApplyLogicSource}
+              onApplyLayoutSource={handleApplyLayoutSource}
+              onApplyCombinedSource={handleApplyCombinedSource}
+              onExportLogicOnly={() => handleExportLogicOnly(sourceFormat)}
+              onExportLayoutOnly={() => handleExportLayoutOnly(sourceFormat)}
+              onExportSplitZip={() => handleExportSplitZip(sourceFormat)}
+              onExportCombined={() => handleExportCombined(sourceFormat)}
+              displayLayout="side-by-side"
               locale={locale}
             />
           </div>

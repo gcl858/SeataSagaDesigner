@@ -8,6 +8,9 @@ export interface HostSubMachinePayload {
   format: SourceFormat;
   content: string;
   uri?: string;
+  layoutContent?: string;
+  layoutFormat?: SourceFormat;
+  layoutUri?: string;
 }
 
 export interface HostDiagnosticItem {
@@ -25,6 +28,10 @@ export type HostToDesignerMessage =
       fileName: string;
       format: SourceFormat;
       content: string;
+      layoutContent?: string;
+      layoutFormat?: SourceFormat;
+      layoutFileName?: string;
+      splitLayoutFile?: boolean;
       theme?: 'light' | 'dark';
       locale?: Locale;
       subMachines?: HostSubMachinePayload[];
@@ -47,12 +54,17 @@ export type DesignerToHostMessage =
       content: string;
       format: SourceFormat;
       machineName: string;
+      layoutContent?: string;
+      layoutFormat?: SourceFormat;
+      layoutFileName?: string;
     }
   | {
       type: 'designer:updateSubMachine';
       machineName: string;
       content: string;
       format: SourceFormat;
+      layoutContent?: string;
+      layoutFormat?: SourceFormat;
       created?: boolean;
     }
   | {
@@ -70,6 +82,14 @@ export type DesignerToHostMessage =
       fileName: string;
       content: string;
       mimeType: string;
+    }
+  | {
+      type: 'designer:exportSplitFiles';
+      files: Array<{
+        fileName: string;
+        content: string;
+        mimeType: string;
+      }>;
     }
   | {
       type: 'designer:notify';

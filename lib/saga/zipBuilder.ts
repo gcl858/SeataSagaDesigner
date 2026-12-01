@@ -119,3 +119,110 @@ export function buildZipArchive(entries: ZipEntryInput[]): Uint8Array {
 
   return output;
 }
+
+export interface ExtractedZipEntry {
+  path: string;
+  content: string;
+}
+
+async function inflateRawBytes(compressed: Uint8Array): Promise<Uint8Array> {
+  if (typeof DecompressionStream !== 'undefined') {
+    const copy = new Uint8Array(compressed.byteLength);
+    copy.set(compressed);
+    const stream = new Blob([copy.buffer])
+      .stream()
+      .pipeThrough(new DecompressionStream('deflate-raw'));
+    const ab = await new Response(stream).arrayBuffer();
+    return new Uint8Array(ab);
+  }
+  throw new Error('DEFLATE decompression is not supported in this runtime.');
+}
+
+/**
+ * Zero-dependency PKZIP reader supporting STORE (method 0) and DEFLATE (method 8).
+ * Reads from the End-of-Central-Directory record so archives with data descriptors
+ * (created by macOS Finder, Windows Explorer, or zip CLI) unpack reliably.
+ */
+export async function extractZipArchive(
+  bytes: Uint8Array
+): Promise<ExtractedZipEntry[]> {
+  if (bytes.byteLength < 22) {
+    throw new Error('Invalid ZIP archive: file too small.');
+  }
+
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const decoder = new TextDecoder('utf-8');
+
+  // Locate EOCD signature (0x06054b50) scanning backward up to 65557 bytes
+  const minPos = Math.max(0, bytes.byteLength - 65557);
+  let eocdOffset = -1;
+  for (let pos = bytes.byteLength - 22; pos >= minPos; pos -= 1) {
+    if (view.getUint32(pos, true) === 0x06054b50) {
+      eocdOffset = pos;
+      break;
+    }
+  }
+
+  if (eocdOffset === -1) {
+    throw new Error('Invalid ZIP archive: missing End of Central Directory record.');
+  }
+
+  const entryCount = view.getUint16(eocdOffset + 10, true);
+  const centralDirOffset = view.getUint32(eocdOffset + 16, true);
+
+  const results: ExtractedZipEntry[] = [];
+  let cursor = centralDirOffset;
+
+  for (let i = 0; i < entryCount; i += 1) {
+    if (cursor + 46 > bytes.byteLength) break;
+    if (view.getUint32(cursor, true) !== 0x02014b50) break;
+
+    const method = view.getUint16(cursor + 10, true);
+    const compressedSize = view.getUint32(cursor + 20, true);
+    const nameLen = view.getUint16(cursor + 28, true);
+    const extraLen = view.getUint16(cursor + 30, true);
+    const commentLen = view.getUint16(cursor + 32, true);
+    const localHeaderOffset = view.getUint32(cursor + 42, true);
+
+    const nameBytes = bytes.subarray(cursor + 46, cursor + 46 + nameLen);
+    const entryPath = decoder.decode(nameBytes);
+    cursor += 46 + nameLen + extraLen + commentLen;
+
+    // Skip directories and macOS resource forks
+    if (
+      !entryPath ||
+      entryPath.endsWith('/') ||
+      entryPath.startsWith('__MACOSX/') ||
+      entryPath.includes('/._')
+    ) {
+      continue;
+    }
+
+    if (localHeaderOffset + 30 > bytes.byteLength) continue;
+    if (view.getUint32(localHeaderOffset, true) !== 0x04034b50) continue;
+
+    const localNameLen = view.getUint16(localHeaderOffset + 26, true);
+    const localExtraLen = view.getUint16(localHeaderOffset + 28, true);
+    const dataStart = localHeaderOffset + 30 + localNameLen + localExtraLen;
+    const dataEnd = dataStart + compressedSize;
+    if (dataEnd > bytes.byteLength) continue;
+
+    const rawSlice = bytes.subarray(dataStart, dataEnd);
+    let plainBytes: Uint8Array;
+    if (method === 0) {
+      plainBytes = rawSlice;
+    } else if (method === 8) {
+      plainBytes = await inflateRawBytes(rawSlice);
+    } else {
+      continue;
+    }
+
+    results.push({
+      path: entryPath,
+      content: decoder.decode(plainBytes),
+    });
+  }
+
+  return results;
+}
+

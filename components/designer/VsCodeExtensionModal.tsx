@@ -31,7 +31,7 @@ import {
   PAYMENT_SETTLEMENT_SUBMACHINE_JSON,
 } from '@/lib/saga/templates';
 import { parseSeataJsonToGraph } from '@/lib/saga/serializer';
-import { serializeGraphToSeataYaml } from '@/lib/saga/yaml';
+import { serializeGraphToSplitYaml } from '@/lib/saga/layoutSidecar';
 import { resolveRuntimeDesignerUrl, withBasePath } from '@/lib/basePath';
 
 interface VsCodeExtensionModalProps {
@@ -42,10 +42,8 @@ interface VsCodeExtensionModalProps {
 
 type ModalTab = 'install' | 'files' | 'live-preview';
 
-function buildSampleYaml(json: typeof ORDER_FULFILLMENT_SUBMACHINE_JSON): string {
-  return serializeGraphToSeataYaml(parseSeataJsonToGraph(json), {
-    includeLayout: true,
-  });
+function buildSampleSplitYaml(json: typeof ORDER_FULFILLMENT_SUBMACHINE_JSON) {
+  return serializeGraphToSplitYaml(parseSeataJsonToGraph(json));
 }
 
 export default function VsCodeExtensionModal({
@@ -64,15 +62,24 @@ export default function VsCodeExtensionModal({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [selectedFileIndex, setSelectedFileIndex] = useState<number>(0);
 
-  // Live Webview Bridge Sandbox state
+  // Live Webview Bridge Sandbox state (split logic + layout sidecar)
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const [previewTheme, setPreviewTheme] = useState<'light' | 'dark'>('dark');
-  const [docText, setDocText] = useState<string>(() =>
-    buildSampleYaml(ORDER_FULFILLMENT_SUBMACHINE_JSON)
+  const initialRootSplit = useMemo(
+    () => buildSampleSplitYaml(ORDER_FULFILLMENT_SUBMACHINE_JSON),
+    []
   );
-  const [subDocText] = useState<string>(() =>
-    buildSampleYaml(PAYMENT_SETTLEMENT_SUBMACHINE_JSON)
+  const initialSubSplit = useMemo(
+    () => buildSampleSplitYaml(PAYMENT_SETTLEMENT_SUBMACHINE_JSON),
+    []
   );
+  const [docText, setDocText] = useState<string>(initialRootSplit.logicText);
+  const [layoutDocText, setLayoutDocText] = useState<string>(
+    initialRootSplit.layoutText
+  );
+  const [previewDocTab, setPreviewDocTab] = useState<'logic' | 'layout'>('logic');
+  const [subDocText] = useState<string>(initialSubSplit.logicText);
+  const [subLayoutText] = useState<string>(initialSubSplit.layoutText);
   const [bridgeReady, setBridgeReady] = useState<boolean>(false);
   const [revealedLines, setRevealedLines] = useState<{
     startLine: number;
@@ -120,7 +127,7 @@ export default function VsCodeExtensionModal({
 
       if (msg.type === 'designer:ready') {
         setBridgeReady(true);
-        pushLog('← designer:ready (sending orderFulfillment.saga.yaml + workspace sub-machine)');
+        pushLog('← designer:ready (sending .saga.yaml + .saga.layout.yaml + sub-machine)');
         iframeRef.current.contentWindow?.postMessage(
           {
             type: 'host:loadDocument',
@@ -128,6 +135,10 @@ export default function VsCodeExtensionModal({
             fileName: 'orderFulfillment.saga.yaml',
             format: 'yaml',
             content: docText,
+            layoutContent: layoutDocText,
+            layoutFormat: 'yaml',
+            layoutFileName: 'orderFulfillment.saga.layout.yaml',
+            splitLayoutFile: true,
             theme: previewTheme,
             locale,
             subMachines: [
@@ -135,6 +146,8 @@ export default function VsCodeExtensionModal({
                 name: 'paymentSettlementSubSaga',
                 format: 'yaml',
                 content: subDocText,
+                layoutContent: subLayoutText,
+                layoutFormat: 'yaml',
                 uri: 'vscode-vfs://github/seata/paymentSettlementSubSaga.saga.yaml',
               },
             ],
@@ -143,7 +156,12 @@ export default function VsCodeExtensionModal({
         );
       } else if (msg.type === 'designer:updateDocument') {
         setDocText(msg.content);
-        pushLog(`← designer:updateDocument (${msg.machineName}, ${msg.format.toUpperCase()})`);
+        if (typeof msg.layoutContent === 'string') {
+          setLayoutDocText(msg.layoutContent);
+        }
+        pushLog(
+          `← designer:updateDocument (${msg.machineName}, logic + ${msg.layoutContent ? 'layout sidecar' : 'single'})`
+        );
       } else if (msg.type === 'designer:revealSource') {
         setRevealedLines({
           startLine: msg.startLine,
@@ -154,6 +172,10 @@ export default function VsCodeExtensionModal({
       } else if (msg.type === 'designer:diagnostics') {
         setDiagnostics(msg.diagnostics);
         pushLog(`← designer:diagnostics (${msg.diagnostics.length} item(s))`);
+      } else if (msg.type === 'designer:exportSplitFiles') {
+        pushLog(
+          `← designer:exportSplitFiles (${msg.files.map((f) => f.fileName).join(' + ')})`
+        );
       } else if (msg.type === 'designer:exportFile') {
         pushLog(`← designer:exportFile (${msg.fileName} -> VS Code Save Dialog)`);
       }
@@ -161,7 +183,7 @@ export default function VsCodeExtensionModal({
 
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [open, activeTab, docText, subDocText, previewTheme, locale]);
+  }, [open, activeTab, docText, layoutDocText, subDocText, subLayoutText, previewTheme, locale]);
 
   if (!open) return null;
 
@@ -193,8 +215,9 @@ export default function VsCodeExtensionModal({
     URL.revokeObjectURL(url);
   };
 
-  const pushDocEditToIframe = (nextText: string) => {
-    setDocText(nextText);
+  const pushDocEditToIframe = (nextLogic: string, nextLayout: string) => {
+    setDocText(nextLogic);
+    setLayoutDocText(nextLayout);
     if (iframeRef.current?.contentWindow && bridgeReady) {
       iframeRef.current.contentWindow.postMessage(
         {
@@ -202,7 +225,11 @@ export default function VsCodeExtensionModal({
           uri: 'vscode-vfs://github/seata/orderFulfillment.saga.yaml',
           fileName: 'orderFulfillment.saga.yaml',
           format: 'yaml',
-          content: nextText,
+          content: nextLogic,
+          layoutContent: nextLayout,
+          layoutFormat: 'yaml',
+          layoutFileName: 'orderFulfillment.saga.layout.yaml',
+          splitLayoutFile: true,
           theme: previewTheme,
           locale,
           subMachines: [
@@ -210,6 +237,8 @@ export default function VsCodeExtensionModal({
               name: 'paymentSettlementSubSaga',
               format: 'yaml',
               content: subDocText,
+              layoutContent: subLayoutText,
+              layoutFormat: 'yaml',
               uri: 'vscode-vfs://github/seata/paymentSettlementSubSaga.saga.yaml',
             },
           ],
@@ -590,17 +619,52 @@ export default function VsCodeExtensionModal({
               <div className="flex-1 min-h-0 flex">
                 {/* Left: Simulated VS Code TextDocument + Problems + Bridge Log */}
                 <div className="w-80 shrink-0 border-r border-slate-200 dark:border-slate-800 flex flex-col bg-slate-950 text-slate-200">
-                  <div className="px-3 py-1.5 text-[11px] font-mono text-slate-400 border-b border-slate-800 flex items-center justify-between">
-                    <span>TextDocument (YAML)</span>
-                    <span>
+                  <div className="px-2 pt-1.5 text-[11px] font-mono text-slate-400 border-b border-slate-800 flex items-center justify-between gap-1">
+                    <div className="flex items-center gap-1 min-w-0">
+                      <button
+                        type="button"
+                        data-testid="vscode-sim-tab-logic"
+                        onClick={() => setPreviewDocTab('logic')}
+                        className={`px-2 py-1 rounded-t text-[11px] truncate cursor-pointer transition-colors ${
+                          previewDocTab === 'logic'
+                            ? 'bg-slate-900 text-sky-300 font-semibold border-t border-x border-slate-700'
+                            : 'text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        .saga.yaml
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="vscode-sim-tab-layout"
+                        onClick={() => setPreviewDocTab('layout')}
+                        className={`px-2 py-1 rounded-t text-[11px] truncate cursor-pointer transition-colors ${
+                          previewDocTab === 'layout'
+                            ? 'bg-slate-900 text-indigo-300 font-semibold border-t border-x border-slate-700'
+                            : 'text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        .layout.yaml
+                      </button>
+                    </div>
+                    <span className="shrink-0 pr-1 text-[10px]">
                       {bridgeReady ? 'Connected' : 'Loading...'}
                     </span>
                   </div>
                   <textarea
-                    aria-label="Simulated VS Code TextDocument"
+                    aria-label={
+                      previewDocTab === 'logic'
+                        ? 'Simulated VS Code StateMachine TextDocument'
+                        : 'Simulated VS Code Layout Sidecar TextDocument'
+                    }
                     spellCheck={false}
-                    value={docText}
-                    onChange={(e) => pushDocEditToIframe(e.target.value)}
+                    value={previewDocTab === 'logic' ? docText : layoutDocText}
+                    onChange={(e) => {
+                      if (previewDocTab === 'logic') {
+                        pushDocEditToIframe(e.target.value, layoutDocText);
+                      } else {
+                        pushDocEditToIframe(docText, e.target.value);
+                      }
+                    }}
                     className="flex-1 p-3 text-[11px] font-mono leading-relaxed bg-slate-950 text-slate-200 resize-none focus:outline-none"
                   />
 

@@ -69,6 +69,23 @@ export interface SeataEdgeStyle {
   sourceAnchor?: EdgeAnchorOverride;
 }
 
+export interface SeataStateLayoutEntry {
+  bounds?: Bounds;
+  edges?: Record<string, SeataEdgeStyle>;
+}
+
+export interface SeataLayoutSidecar {
+  SchemaVersion: '1.0';
+  Type: 'SEATA_SAGA_LAYOUT';
+  StateMachineName: string;
+  Start?: {
+    bounds: Bounds;
+  };
+  States: Record<string, SeataStateLayoutEntry>;
+}
+
+export type FileStorageMode = 'split' | 'combined';
+
 export interface SeataStateDefinition {
   Type: Exclude<SeataStateType, 'StartState'>;
   Comment?: string;
@@ -172,6 +189,7 @@ export interface SagaGraph {
   nodes: SagaNode[];
   edges: SagaEdge[];
   yamlTemplate?: string;
+  layoutYamlTemplate?: string;
 }
 
 export type ValidationSeverity = 'error' | 'warning';

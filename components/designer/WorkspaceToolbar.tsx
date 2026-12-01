@@ -5,9 +5,13 @@ import {
   Undo2,
   Redo2,
   Upload,
+  Download,
   FileCode2,
+  Files,
+  FolderArchive,
   ImageDown,
   LayoutGrid,
+  LayoutTemplate,
   ChevronDown,
   Check,
   Wand2,
@@ -21,13 +25,64 @@ import {
 import { SAGA_TEMPLATES } from '@/lib/saga/templates';
 import { Locale, UI_COPY } from '@/lib/saga/i18n';
 import { ImportedSourceFile } from '@/lib/saga/batchImport';
+import { extractZipArchive } from '@/lib/saga/zipBuilder';
 import type { AiLayoutStyle } from '@/lib/saga/aiLayout';
+import type { SourceFormat } from './JsonEditorPanel';
+
+export async function readSelectedImportFiles(
+  fileList: File[]
+): Promise<ImportedSourceFile[]> {
+  const MAX_FILES = 40;
+  const MAX_BYTES_PER_FILE = 10 * 1024 * 1024;
+  const selected = fileList.slice(0, MAX_FILES);
+  const results: ImportedSourceFile[] = [];
+
+  for (const file of selected) {
+    if (file.size > MAX_BYTES_PER_FILE) {
+      results.push({ filename: file.name, content: '' });
+      continue;
+    }
+
+    if (file.name.toLowerCase().endsWith('.zip')) {
+      try {
+        const buffer = await file.arrayBuffer();
+        const extracted = await extractZipArchive(new Uint8Array(buffer));
+        const relevant = extracted.filter((entry) =>
+          /\.(json|ya?ml)$/i.test(entry.path)
+        );
+        if (relevant.length === 0) {
+          results.push({ filename: file.name, content: '' });
+        } else {
+          for (const entry of relevant) {
+            const baseName = entry.path.split('/').pop() || entry.path;
+            results.push({
+              filename: baseName,
+              content: entry.content,
+            });
+          }
+        }
+      } catch {
+        results.push({ filename: file.name, content: '' });
+      }
+    } else {
+      const content = await file.text();
+      results.push({
+        filename: file.name,
+        content,
+      });
+    }
+  }
+
+  return results;
+}
 
 interface WorkspaceToolbarProps {
   machineName: string;
   machineVersion: string;
   nodeCount: number;
   edgeCount: number;
+  reachableMachineCount: number;
+  sourceFormat: SourceFormat;
   selectedTemplateId: string;
   onSelectTemplate: (templateId: string) => void;
   canUndo: boolean;
@@ -38,7 +93,12 @@ interface WorkspaceToolbarProps {
   onAutoLayout: (style?: AiLayoutStyle) => void;
   onOpenAiLayout: () => void;
   onImportFiles: (files: ImportedSourceFile[]) => void;
-  onExportYaml: () => void;
+  onExportSplitZip: (format: SourceFormat) => void;
+  onExportSplitPairFiles: (format: SourceFormat) => void;
+  onExportProjectZip: (format: SourceFormat) => void;
+  onExportLogicOnly: (format: SourceFormat) => void;
+  onExportLayoutOnly: (format: SourceFormat) => void;
+  onExportCombined: (format: SourceFormat) => void;
   onExportSvg: () => void;
   errorCount: number;
   warningCount: number;
@@ -57,6 +117,8 @@ export default function WorkspaceToolbar({
   machineVersion,
   nodeCount,
   edgeCount,
+  reachableMachineCount,
+  sourceFormat,
   selectedTemplateId,
   onSelectTemplate,
   canUndo,
@@ -67,7 +129,12 @@ export default function WorkspaceToolbar({
   onAutoLayout,
   onOpenAiLayout,
   onImportFiles,
-  onExportYaml,
+  onExportSplitZip,
+  onExportSplitPairFiles,
+  onExportProjectZip,
+  onExportLogicOnly,
+  onExportLayoutOnly,
+  onExportCombined,
   onExportSvg,
   errorCount,
   warningCount,
@@ -83,21 +150,33 @@ export default function WorkspaceToolbar({
   const t = UI_COPY[locale];
   const fileInputRef = useRef<HTMLInputElement>(null);
   const layoutMenuRef = useRef<HTMLDivElement>(null);
+  const exportMenuRef = useRef<HTMLDivElement>(null);
   const [layoutMenuOpen, setLayoutMenuOpen] = useState(false);
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
 
   useEffect(() => {
-    if (!layoutMenuOpen) return;
+    if (!layoutMenuOpen && !exportMenuOpen) return;
     const handlePointerDown = (event: MouseEvent) => {
+      const target = event.target as Node;
       if (
+        layoutMenuOpen &&
         layoutMenuRef.current &&
-        !layoutMenuRef.current.contains(event.target as Node)
+        !layoutMenuRef.current.contains(target)
       ) {
         setLayoutMenuOpen(false);
+      }
+      if (
+        exportMenuOpen &&
+        exportMenuRef.current &&
+        !exportMenuRef.current.contains(target)
+      ) {
+        setExportMenuOpen(false);
       }
     };
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         setLayoutMenuOpen(false);
+        setExportMenuOpen(false);
       }
     };
     document.addEventListener('mousedown', handlePointerDown);
@@ -106,7 +185,7 @@ export default function WorkspaceToolbar({
       document.removeEventListener('mousedown', handlePointerDown);
       document.removeEventListener('keydown', handleKeyDown);
     };
-  }, [layoutMenuOpen]);
+  }, [layoutMenuOpen, exportMenuOpen]);
 
   const layoutStyleOptions: Array<{
     value: AiLayoutStyle;
@@ -141,32 +220,15 @@ export default function WorkspaceToolbar({
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const fileList = e.target.files;
     if (!fileList || fileList.length === 0) return;
-
-    const MAX_FILES = 30;
-    const MAX_BYTES_PER_FILE = 5 * 1024 * 1024;
-    const selected = Array.from(fileList).slice(0, MAX_FILES);
+    const files = Array.from(fileList);
     e.target.value = '';
-
-    const entries: ImportedSourceFile[] = await Promise.all(
-      selected.map(async (file) => {
-        if (file.size > MAX_BYTES_PER_FILE) {
-          return {
-            filename: file.name,
-            content: '',
-          };
-        }
-        const content = await file.text();
-        return {
-          filename: file.name,
-          content,
-        };
-      })
-    );
-
+    const entries = await readSelectedImportFiles(files);
     if (entries.length > 0) {
       onImportFiles(entries);
     }
   };
+
+  const ext = sourceFormat === 'yaml' ? 'yaml' : 'json';
 
   return (
     <div className="min-h-11 px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 bg-slate-50 dark:bg-slate-900/80 border-b border-slate-200 dark:border-slate-800 shrink-0">
@@ -210,7 +272,7 @@ export default function WorkspaceToolbar({
         )}
 
         <div className="hidden xl:flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums truncate">
-          <span className="font-semibold text-slate-700 dark:text-slate-200 truncate max-w-[126px]">
+          <span className="font-semibold text-slate-700 dark:text-slate-200 truncate max-w-[140px]">
             {machineName}
           </span>
           <span aria-hidden="true">·</span>
@@ -272,7 +334,10 @@ export default function WorkspaceToolbar({
             }
             aria-expanded={layoutMenuOpen}
             aria-haspopup="menu"
-            onClick={() => setLayoutMenuOpen((prev) => !prev)}
+            onClick={() => {
+              setExportMenuOpen(false);
+              setLayoutMenuOpen((prev) => !prev);
+            }}
             className="inline-flex items-center justify-center w-5 h-8 text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-100 hover:bg-slate-200/70 dark:hover:bg-slate-800 rounded-r-md border-l border-slate-200/80 dark:border-slate-700/80 transition-colors cursor-pointer"
           >
             <ChevronDown className="w-3 h-3" />
@@ -330,12 +395,13 @@ export default function WorkspaceToolbar({
           <span>{t.aiLayout}</span>
         </button>
 
+        {/* Multi-file + Sidecar Layout + ZIP Import */}
         <input
           ref={fileInputRef}
           data-testid="file-import-input"
           type="file"
           multiple
-          accept=".json,.yaml,.yml,application/json,application/x-yaml,text/yaml"
+          accept=".json,.yaml,.yml,.zip,application/json,application/x-yaml,text/yaml,application/zip"
           onChange={handleFileChange}
           className="hidden"
           aria-label={t.importFile}
@@ -345,8 +411,8 @@ export default function WorkspaceToolbar({
           data-testid="btn-import-files"
           title={
             locale === 'zh-TW'
-              ? '支援一次選取多個父子流程 JSON / YAML 檔案（亦支援多文件 YAML ---）'
-              : 'Select one or multiple parent/child JSON or YAML files (also supports multi-doc YAML ---)'
+              ? '匯入狀態機與畫布座標檔（支援同時選取 .yaml/.json + .layout.*、.zip 拆分包、多檔父子流程或單獨套用 .layout.* 座標檔）'
+              : 'Import state machine & layout sidecar files (.json/.yaml + .layout.*, .zip split bundles, multi-file parent/child flows, or standalone .layout.*)'
           }
           onClick={() => fileInputRef.current?.click()}
           className="inline-flex items-center gap-1 h-8 px-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-800 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
@@ -355,23 +421,234 @@ export default function WorkspaceToolbar({
           <span>{t.importFile}</span>
         </button>
 
-        <button
-          type="button"
-          onClick={onExportYaml}
-          className="inline-flex items-center gap-1 h-8 px-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-800 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-        >
-          <FileCode2 className="w-3.5 h-3.5" />
-          <span>{t.exportYaml}</span>
-        </button>
+        {/* Split-File Export Dropdown Menu */}
+        <div ref={exportMenuRef} className="relative inline-flex items-center">
+          <button
+            type="button"
+            data-testid="btn-export-menu"
+            aria-expanded={exportMenuOpen}
+            aria-haspopup="menu"
+            onClick={() => {
+              setLayoutMenuOpen(false);
+              setExportMenuOpen((prev) => !prev);
+            }}
+            className="inline-flex items-center gap-1 h-8 px-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-800 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>{t.exportMenu}</span>
+            <ChevronDown className="w-3 h-3 text-slate-500 dark:text-slate-400" />
+          </button>
 
-        <button
-          type="button"
-          onClick={onExportSvg}
-          className="inline-flex items-center gap-1 h-8 px-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-800 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-        >
-          <ImageDown className="w-3.5 h-3.5" />
-          <span>{t.exportSvg}</span>
-        </button>
+          {exportMenuOpen && (
+            <div
+              role="menu"
+              data-testid="export-split-menu"
+              className="absolute right-0 top-full mt-1.5 z-40 w-72 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-xl py-1.5"
+            >
+              <div className="px-3 py-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                {locale === 'zh-TW'
+                  ? '自動拆分（狀態機 + 畫布座標）'
+                  : 'Auto-Split (State Machine + Layout)'}
+              </div>
+
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="export-option-yaml-zip"
+                onClick={() => {
+                  setExportMenuOpen(false);
+                  onExportSplitZip('yaml');
+                }}
+                className="w-full text-left px-3 py-2 flex items-start gap-2.5 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+              >
+                <FolderArchive className="w-4 h-4 mt-0.5 text-blue-600 dark:text-blue-400 shrink-0" />
+                <span className="min-w-0">
+                  <span className="block text-xs font-semibold text-slate-800 dark:text-slate-100">
+                    {locale === 'zh-TW'
+                      ? 'YAML 拆分雙檔包 (.zip)'
+                      : 'YAML Split Bundle (.zip)'}
+                  </span>
+                  <span className="block text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate">
+                    {machineName}.yaml + .layout.yaml
+                  </span>
+                </span>
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="export-option-yaml-pair"
+                onClick={() => {
+                  setExportMenuOpen(false);
+                  onExportSplitPairFiles('yaml');
+                }}
+                className="w-full text-left px-3 py-2 flex items-start gap-2.5 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+              >
+                <Files className="w-4 h-4 mt-0.5 text-slate-600 dark:text-slate-300 shrink-0" />
+                <span className="min-w-0">
+                  <span className="block text-xs font-medium text-slate-800 dark:text-slate-100">
+                    {locale === 'zh-TW'
+                      ? 'YAML 同時下載兩支獨立檔案'
+                      : 'YAML Download Both Files'}
+                  </span>
+                  <span className="block text-[11px] text-slate-500 dark:text-slate-400">
+                    {locale === 'zh-TW'
+                      ? '分別下載 .yaml 與 .layout.yaml'
+                      : 'Download .yaml and .layout.yaml separately'}
+                  </span>
+                </span>
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="export-option-json-zip"
+                onClick={() => {
+                  setExportMenuOpen(false);
+                  onExportSplitZip('json');
+                }}
+                className="w-full text-left px-3 py-2 flex items-start gap-2.5 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+              >
+                <FolderArchive className="w-4 h-4 mt-0.5 text-blue-600 dark:text-blue-400 shrink-0" />
+                <span className="min-w-0">
+                  <span className="block text-xs font-semibold text-slate-800 dark:text-slate-100">
+                    {locale === 'zh-TW'
+                      ? 'JSON 拆分雙檔包 (.zip)'
+                      : 'JSON Split Bundle (.zip)'}
+                  </span>
+                  <span className="block text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate">
+                    {machineName}.json + .layout.json
+                  </span>
+                </span>
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="export-option-json-pair"
+                onClick={() => {
+                  setExportMenuOpen(false);
+                  onExportSplitPairFiles('json');
+                }}
+                className="w-full text-left px-3 py-2 flex items-start gap-2.5 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+              >
+                <Files className="w-4 h-4 mt-0.5 text-slate-600 dark:text-slate-300 shrink-0" />
+                <span className="min-w-0">
+                  <span className="block text-xs font-medium text-slate-800 dark:text-slate-100">
+                    {locale === 'zh-TW'
+                      ? 'JSON 同時下載兩支獨立檔案'
+                      : 'JSON Download Both Files'}
+                  </span>
+                  <span className="block text-[11px] text-slate-500 dark:text-slate-400">
+                    {locale === 'zh-TW'
+                      ? '分別下載 .json 與 .layout.json'
+                      : 'Download .json and .layout.json separately'}
+                  </span>
+                </span>
+              </button>
+
+              {reachableMachineCount > 1 && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-testid="export-option-project-zip"
+                  onClick={() => {
+                    setExportMenuOpen(false);
+                    onExportProjectZip(sourceFormat);
+                  }}
+                  className="w-full text-left px-3 py-2 flex items-start gap-2.5 hover:bg-blue-50/80 dark:hover:bg-blue-950/40 transition-colors cursor-pointer"
+                >
+                  <FolderArchive className="w-4 h-4 mt-0.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                  <span className="min-w-0">
+                    <span className="block text-xs font-semibold text-indigo-700 dark:text-indigo-300">
+                      {locale === 'zh-TW'
+                        ? `匯出完整父子專案包 (.zip)`
+                        : `Export Parent + Sub-Machines (.zip)`}
+                    </span>
+                    <span className="block text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                      {locale === 'zh-TW'
+                        ? `${reachableMachineCount} 個狀態機自動拆分共 ${reachableMachineCount * 2} 檔 (${sourceFormat.toUpperCase()})`
+                        : `${reachableMachineCount} machines auto-split into ${reachableMachineCount * 2} files (${sourceFormat.toUpperCase()})`}
+                    </span>
+                  </span>
+                </button>
+              )}
+
+              <div className="my-1 border-t border-slate-200 dark:border-slate-800" />
+              <div className="px-3 py-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                {locale === 'zh-TW' ? '單檔與向量圖匯出' : 'Single File & Vector'}
+              </div>
+
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="export-option-logic-only"
+                onClick={() => {
+                  setExportMenuOpen(false);
+                  onExportLogicOnly(sourceFormat);
+                }}
+                className="w-full text-left px-3 py-1.5 flex items-center gap-2.5 text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+              >
+                <FileCode2 className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                <span className="truncate">
+                  {locale === 'zh-TW'
+                    ? `僅匯出純狀態機 (.${ext})`
+                    : `State Machine Only (.${ext})`}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="export-option-layout-only"
+                onClick={() => {
+                  setExportMenuOpen(false);
+                  onExportLayoutOnly(sourceFormat);
+                }}
+                className="w-full text-left px-3 py-1.5 flex items-center gap-2.5 text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+              >
+                <LayoutTemplate className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
+                <span className="truncate">
+                  {locale === 'zh-TW'
+                    ? `僅匯出畫布座標 (.layout.${ext})`
+                    : `Layout Sidecar Only (.layout.${ext})`}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="export-option-combined"
+                onClick={() => {
+                  setExportMenuOpen(false);
+                  onExportCombined(sourceFormat);
+                }}
+                className="w-full text-left px-3 py-1.5 flex items-center gap-2.5 text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+              >
+                <FileCode2 className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                <span className="truncate">
+                  {locale === 'zh-TW'
+                    ? `相容單檔（含內嵌 style .${ext}）`
+                    : `Legacy Combined File (inline style .${ext})`}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="export-option-svg"
+                onClick={() => {
+                  setExportMenuOpen(false);
+                  onExportSvg();
+                }}
+                className="w-full text-left px-3 py-1.5 flex items-center gap-2.5 text-xs text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+              >
+                <ImageDown className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                <span>{t.exportSvg}</span>
+              </button>
+            </div>
+          )}
+        </div>
 
         <button
           type="button"

@@ -78,6 +78,10 @@ test('generated VS Code Web Extension manifest and zero-dep browser bundle are v
     pkg.contributes.configuration.properties['seataSaga.designerUrl'].default,
     'https://seata-designer.example.com'
   );
+  assert.equal(
+    pkg.contributes.configuration.properties['seataSaga.splitLayoutFile'].default,
+    true
+  );
 
   const bundleJs = buildWebExtensionBundleJs(opts);
   // Must NOT import Node-only modules (breaks vscode.dev browser WebWorker)
@@ -131,11 +135,14 @@ test('generated VS Code Web Extension manifest and zero-dep browser bundle are v
   });
   assert.ok(subscriptions.length >= 5, 'Should register diagnostics, custom editor, and commands');
 
-  // Verify full extension zip includes package.json, dist/web/extension.js, README.md, and examples
+  // Verify full extension zip includes package.json, dist/web/extension.js, README.md, and paired split examples
   const files = buildVsCodeExtensionFiles(opts);
   assert.ok(files.some((f) => f.path.endsWith('package.json')));
   assert.ok(files.some((f) => f.path.endsWith('dist/web/extension.js')));
   assert.ok(files.some((f) => f.path.endsWith('examples/orderFulfillment.saga.yaml')));
+  assert.ok(files.some((f) => f.path.endsWith('examples/orderFulfillment.saga.layout.yaml')));
+  const logicExample = files.find((f) => f.path.endsWith('examples/orderFulfillment.saga.yaml'))!;
+  assert.equal(logicExample.content.includes('bounds:'), false);
 
   const zipBytes = buildVsCodeExtensionZip(opts);
   assert.ok(zipBytes.length > 2000);

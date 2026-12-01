@@ -139,6 +139,12 @@ export function buildExtensionPackageJson(
             description:
               'Automatically scan workspace *.json/*.yaml files using vscode.workspace.fs to resolve SubStateMachine drill-down references.',
           },
+          'seataSaga.splitLayoutFile': {
+            type: 'boolean',
+            default: true,
+            description:
+              'Keep Seata StateMachine files pure by storing canvas layout bounds and Catch anchors in a companion sibling *.layout.yaml / *.layout.json sidecar file.',
+          },
         },
       },
     },
@@ -248,9 +254,64 @@ function extractStateMachineName(content, format) {
   return nameMatch ? nameMatch[1].trim() : null;
 }
 
+/** @param {string} filePath */
+function isLayoutSidecarPath(filePath) {
+  return /\\.(layout|style)\\.(json|ya?ml)$/i.test(String(filePath || ''));
+}
+
+/**
+ * Derive sibling sidecar layout URI for a Seata state machine document URI.
+ * e.g. order.saga.yaml -> order.saga.layout.yaml
+ * @param {vscode.Uri} docUri
+ * @param {'json' | 'yaml'} [forcedFormat]
+ */
+function deriveLayoutSiblingUri(docUri, forcedFormat) {
+  const format = forcedFormat || detectFormatFromPath(docUri.path);
+  const ext = format === 'yaml' ? 'yaml' : 'json';
+  const basePath = String(docUri.path || '')
+    .replace(/\\.(layout|style)\\.(json|ya?ml)$/i, '')
+    .replace(/\\.(json|ya?ml)$/i, '');
+  return docUri.with({ path: \`\${basePath}.layout.\${ext}\` });
+}
+
+/**
+ * Try reading sibling layout sidecar file (supports .saga.layout.yaml, .layout.yaml, .layout.json).
+ * @param {vscode.Uri} docUri
+ */
+async function readSiblingLayoutSidecar(docUri) {
+  const primaryFmt = detectFormatFromPath(docUri.path);
+  const altFmt = primaryFmt === 'yaml' ? 'json' : 'yaml';
+  const candidates = [
+    deriveLayoutSiblingUri(docUri, primaryFmt),
+    deriveLayoutSiblingUri(docUri, altFmt),
+  ];
+  const strippedSaga = docUri.with({
+    path: docUri.path.replace(/\\.(saga|statemachine)(?=\\.(json|ya?ml)$)/i, ''),
+  });
+  if (strippedSaga.path !== docUri.path) {
+    candidates.push(deriveLayoutSiblingUri(strippedSaga, primaryFmt));
+    candidates.push(deriveLayoutSiblingUri(strippedSaga, altFmt));
+  }
+
+  for (const candidate of candidates) {
+    try {
+      const rawBytes = await vscode.workspace.fs.readFile(candidate);
+      return {
+        uri: candidate,
+        fileName: getBaseFileName(candidate.path),
+        format: detectFormatFromPath(candidate.path),
+        content: decoder.decode(rawBytes),
+      };
+    } catch {
+      // Candidate does not exist; try next
+    }
+  }
+  return null;
+}
+
 /**
  * Scan workspace using browser-safe vscode.workspace.findFiles + vscode.workspace.fs
- * to automatically discover sibling SubStateMachine definitions.
+ * to automatically discover sibling SubStateMachine definitions and their layout sidecars.
  * @param {string} excludeUriString
  */
 async function scanWorkspaceSubMachines(excludeUriString) {
@@ -269,6 +330,7 @@ async function scanWorkspaceSubMachines(excludeUriString) {
 
     for (const uri of uris) {
       if (uri.toString() === excludeUriString) continue;
+      if (isLayoutSidecarPath(uri.path)) continue;
       try {
         const stat = await vscode.workspace.fs.stat(uri);
         if (stat.size > 512 * 1024) continue;
@@ -277,11 +339,19 @@ async function scanWorkspaceSubMachines(excludeUriString) {
         const format = detectFormatFromPath(uri.path);
         const name = extractStateMachineName(content, format);
         if (name) {
+          const siblingLayout = await readSiblingLayoutSidecar(uri);
           subMachines.push({
             name,
             format,
             content,
             uri: uri.toString(),
+            ...(siblingLayout
+              ? {
+                  layoutContent: siblingLayout.content,
+                  layoutFormat: siblingLayout.format,
+                  layoutUri: siblingLayout.uri.toString(),
+                }
+              : {}),
           });
         }
       } catch {
@@ -419,7 +489,13 @@ function bindDocumentToWebview(document, webview, diagnosticCollection) {
   let lastAppliedFromWebview = null;
 
   const sendFullDocument = async () => {
-    const subMachines = await scanWorkspaceSubMachines(document.uri.toString());
+    const splitLayoutFile = vscode.workspace
+      .getConfiguration('seataSaga')
+      .get('splitLayoutFile', true);
+    const [subMachines, siblingLayout] = await Promise.all([
+      scanWorkspaceSubMachines(document.uri.toString()),
+      readSiblingLayoutSidecar(document.uri),
+    ]);
     subMachineUriMap.clear();
     for (const sm of subMachines) {
       subMachineUriMap.set(sm.name, vscode.Uri.parse(sm.uri));
@@ -431,6 +507,14 @@ function bindDocumentToWebview(document, webview, diagnosticCollection) {
       fileName: getBaseFileName(document.uri.path),
       format: detectFormatFromPath(document.uri.path),
       content: document.getText(),
+      ...(siblingLayout
+        ? {
+            layoutContent: siblingLayout.content,
+            layoutFormat: siblingLayout.format,
+            layoutFileName: siblingLayout.fileName,
+          }
+        : {}),
+      splitLayoutFile,
       theme: getCurrentVsCodeTheme(),
       locale: getCurrentLocale(),
       subMachines,
@@ -447,31 +531,46 @@ function bindDocumentToWebview(document, webview, diagnosticCollection) {
       }
 
       if (msg.type === 'designer:updateDocument' && typeof msg.content === 'string') {
-        if (document.getText() === msg.content) return;
-        lastAppliedFromWebview = msg.content;
-        const edit = new vscode.WorkspaceEdit();
-        const fullRange = new vscode.Range(
-          document.positionAt(0),
-          document.positionAt(document.getText().length)
-        );
-        edit.replace(document.uri, fullRange, msg.content);
-        await vscode.workspace.applyEdit(edit);
+        if (document.getText() !== msg.content) {
+          lastAppliedFromWebview = msg.content;
+          const edit = new vscode.WorkspaceEdit();
+          const fullRange = new vscode.Range(
+            document.positionAt(0),
+            document.positionAt(document.getText().length)
+          );
+          edit.replace(document.uri, fullRange, msg.content);
+          await vscode.workspace.applyEdit(edit);
+        }
+        if (typeof msg.layoutContent === 'string' && msg.layoutContent.trim()) {
+          const layoutFmt = msg.layoutFormat === 'json' ? 'json' : detectFormatFromPath(document.uri.path);
+          const layoutUri = deriveLayoutSiblingUri(document.uri, layoutFmt);
+          try {
+            await vscode.workspace.fs.writeFile(layoutUri, encoder.encode(msg.layoutContent));
+          } catch {
+            // Untracked/untitled documents may not have a writable filesystem directory yet
+          }
+        }
         return;
       }
 
       if (msg.type === 'designer:updateSubMachine' && typeof msg.machineName === 'string' && typeof msg.content === 'string') {
         const existingUri = subMachineUriMap.get(msg.machineName);
-        if (existingUri) {
-          await vscode.workspace.fs.writeFile(existingUri, encoder.encode(msg.content));
+        let targetUri = existingUri;
+        if (targetUri) {
+          await vscode.workspace.fs.writeFile(targetUri, encoder.encode(msg.content));
         } else if (msg.created) {
-          // Create sibling file beside parent document using browser-safe URI manipulation
           const parentPath = document.uri.path;
           const dirPath = parentPath.slice(0, Math.max(0, parentPath.lastIndexOf('/')));
           const ext = msg.format === 'yaml' ? 'saga.yaml' : 'saga.json';
           const safeName = msg.machineName.replace(/[^a-zA-Z0-9_.-]/g, '_');
-          const targetUri = document.uri.with({ path: \`\${dirPath}/\${safeName}.\${ext}\` });
+          targetUri = document.uri.with({ path: \`\${dirPath}/\${safeName}.\${ext}\` });
           await vscode.workspace.fs.writeFile(targetUri, encoder.encode(msg.content));
           subMachineUriMap.set(msg.machineName, targetUri);
+        }
+        if (targetUri && typeof msg.layoutContent === 'string' && msg.layoutContent.trim()) {
+          const layoutFmt = msg.layoutFormat === 'json' ? 'json' : (msg.format === 'yaml' ? 'yaml' : 'json');
+          const subLayoutUri = deriveLayoutSiblingUri(targetUri, layoutFmt);
+          await vscode.workspace.fs.writeFile(subLayoutUri, encoder.encode(msg.layoutContent));
         }
         return;
       }
@@ -504,6 +603,27 @@ function bindDocumentToWebview(document, webview, diagnosticCollection) {
 
       if (msg.type === 'designer:revealSource') {
         revealAndFlashLinesInTextEditor(document, Number(msg.startLine), Number(msg.endLine));
+        return;
+      }
+
+      if (msg.type === 'designer:exportSplitFiles' && Array.isArray(msg.files) && msg.files.length > 0) {
+        const parentPath = document.uri.path;
+        const dirPath = parentPath.slice(0, Math.max(0, parentPath.lastIndexOf('/')));
+        const first = msg.files[0];
+        const defaultUri = document.uri.with({ path: \`\${dirPath}/\${String(first.fileName || 'statemachine.yaml')}\` });
+        const target = await vscode.window.showSaveDialog({ defaultUri });
+        if (target) {
+          const targetDir = target.path.slice(0, Math.max(0, target.path.lastIndexOf('/')));
+          await vscode.workspace.fs.writeFile(target, encoder.encode(String(first.content || '')));
+          const savedNames = [getBaseFileName(target.path)];
+          for (let i = 1; i < msg.files.length; i += 1) {
+            const extra = msg.files[i];
+            const extraUri = target.with({ path: \`\${targetDir}/\${String(extra.fileName || \`file_\${i}\`)}\` });
+            await vscode.workspace.fs.writeFile(extraUri, encoder.encode(String(extra.content || '')));
+            savedNames.push(getBaseFileName(extraUri.path));
+          }
+          vscode.window.showInformationMessage(\`Seata Saga: Exported \${savedNames.join(' + ')}\`);
+        }
         return;
       }
 
@@ -768,7 +888,7 @@ export function buildVsCodeExtensionFiles(
     },
     {
       path: `${folder}/examples/orderFulfillment.saga.yaml`,
-      content: `# Apache Seata Saga 範例（可用 Seata Saga Visual Designer 開啟）
+      content: `# Apache Seata Saga 純邏輯定義檔（畫布座標自動分離至 orderFulfillment.saga.layout.yaml）
 Name: orderFulfillmentSaga
 Comment: Order fulfillment demo with SubStateMachine
 StartState: CreateOrder
@@ -798,8 +918,47 @@ States:
 `,
     },
     {
+      path: `${folder}/examples/orderFulfillment.saga.layout.yaml`,
+      content: `# Seata Saga 畫布座標側車檔（與 orderFulfillment.saga.yaml 自動配對組合）
+SchemaVersion: "1.0"
+Type: SEATA_SAGA_LAYOUT
+StateMachineName: orderFulfillmentSaga
+Start:
+  bounds:
+    x: 64
+    y: 168
+    width: 48
+    height: 48
+States:
+  CreateOrder:
+    bounds:
+      x: 184
+      y: 155
+      width: 176
+      height: 74
+  CancelOrder:
+    bounds:
+      x: 184
+      y: 300
+      width: 176
+      height: 74
+  PaymentSubMachine:
+    bounds:
+      x: 432
+      y: 153
+      width: 188
+      height: 78
+  OrderSucceed:
+    bounds:
+      x: 696
+      y: 168
+      width: 48
+      height: 48
+`,
+    },
+    {
       path: `${folder}/examples/paymentSettlementSubSaga.saga.yaml`,
-      content: `# 子狀態機範例：在父畫布雙擊 PaymentSubMachine 即可自動載入
+      content: `# 子狀態機純邏輯檔：在父畫布雙擊 PaymentSubMachine 即可自動載入並合併同目錄 .layout.yaml
 Name: paymentSettlementSubSaga
 Comment: Payment settlement sub-state machine
 StartState: FreezePaymentChannel
@@ -815,6 +974,32 @@ States:
     Next: PaymentSucceed
   PaymentSucceed:
     Type: Succeed
+`,
+    },
+    {
+      path: `${folder}/examples/paymentSettlementSubSaga.saga.layout.yaml`,
+      content: `SchemaVersion: "1.0"
+Type: SEATA_SAGA_LAYOUT
+StateMachineName: paymentSettlementSubSaga
+Start:
+  bounds:
+    x: 64
+    y: 160
+    width: 48
+    height: 48
+States:
+  FreezePaymentChannel:
+    bounds:
+      x: 184
+      y: 147
+      width: 188
+      height: 74
+  PaymentSucceed:
+    bounds:
+      x: 456
+      y: 160
+      width: 48
+      height: 48
 `,
     },
   ];

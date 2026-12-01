@@ -1,7 +1,18 @@
 import { parseAllDocuments } from 'yaml';
-import { SagaGraph, SeataStateMachineJson } from './types';
-import { parseSeataJsonToGraph } from './serializer';
+import {
+  SagaGraph,
+  SeataLayoutSidecar,
+  SeataStateMachineJson,
+} from './types';
 import { SubMachineWorkspaceState } from './subMachines';
+import {
+  applyLayoutSidecarToGraph,
+  combineSeataMachineAndLayout,
+  isLayoutSidecarFilename,
+  isLayoutSidecarObject,
+  normalizeParsedLayoutSidecar,
+  normalizePairingStem,
+} from './layoutSidecar';
 
 export interface ImportedSourceFile {
   filename: string;
@@ -11,9 +22,18 @@ export interface ImportedSourceFile {
 export interface ImportedMachineEntry {
   graph: SagaGraph;
   filename: string;
+  layoutFilename?: string;
+  layoutSource: 'sidecar' | 'inline' | 'auto';
   detectedFormat: 'json' | 'yaml';
   references: string[];
   autoLaidOut: boolean;
+}
+
+export interface ImportedLayoutSidecarEntry {
+  sidecar: SeataLayoutSidecar;
+  filename: string;
+  detectedFormat: 'json' | 'yaml';
+  layoutYamlTemplate?: string;
 }
 
 export interface MissingSubMachineRef {
@@ -42,6 +62,18 @@ export interface ImportedBundleResult {
   duplicateNames: DuplicateMachineWarning[];
   errors: ImportFileError[];
   primaryFormat: 'json' | 'yaml';
+  /** Number of imported machines that were automatically paired with a standalone layout sidecar file. */
+  pairedLayoutCount: number;
+  /** Standalone layout sidecars that did not match any state machine in the same import batch (can be applied to existing workspace machines). */
+  unpairedLayouts: ImportedLayoutSidecarEntry[];
+}
+
+interface RawParsedMachine {
+  rawObj: SeataStateMachineJson;
+  filename: string;
+  docIndex: number;
+  detectedFormat: 'json' | 'yaml';
+  yamlTemplate?: string;
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -50,22 +82,21 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 
 function isSeataMachineObject(value: unknown): value is SeataStateMachineJson {
   if (!isPlainObject(value)) return false;
+  if (isLayoutSidecarObject(value)) return false;
   return isPlainObject(value.States);
-}
-
-function hasAnyExplicitLayoutBounds(raw: SeataStateMachineJson): boolean {
-  if (raw.style?.bounds) return true;
-  const states = raw.States ?? {};
-  return Object.values(states).some((st) => Boolean(st?.style?.bounds));
 }
 
 function deriveFallbackMachineName(filename: string, index: number): string {
   const stem = filename
     .replace(/^.*[\\/]/, '')
+    .replace(/\.(layout|style)\.(json|ya?ml)$/i, '')
     .replace(/\.(json|ya?ml)$/i, '')
+    .replace(/\.(saga|statemachine)$/i, '')
     .replace(/[^A-Za-z0-9_-]/g, '_')
     .trim();
-  if (!stem) return index === 0 ? 'importedStateMachine' : `importedStateMachine_${index + 1}`;
+  if (!stem) {
+    return index === 0 ? 'importedStateMachine' : `importedStateMachine_${index + 1}`;
+  }
   return index === 0 ? stem : `${stem}_${index + 1}`;
 }
 
@@ -93,7 +124,6 @@ function splitRawYamlDocuments(rawYaml: string): string[] {
         chunks.push(current);
         current = [];
       } else {
-        // Keep leading comments before the first `---` attached to document 1
         current.push(line);
       }
     } else if (/^\s*\.\.\.\s*(#.*)?$/.test(line)) {
@@ -113,107 +143,94 @@ function splitRawYamlDocuments(rawYaml: string): string[] {
   return chunks.length > 0 ? chunks.map((c) => c.join('\n')) : [rawYaml];
 }
 
-function buildGraphFromParsedObject(
-  rawObj: SeataStateMachineJson,
-  filename: string,
-  docIndex: number,
-  yamlTemplate?: string
-): { graph: SagaGraph; autoLaidOut: boolean } {
-  const normalized: SeataStateMachineJson = {
-    ...rawObj,
-    Name:
-      typeof rawObj.Name === 'string' && rawObj.Name.trim()
-        ? rawObj.Name.trim()
-        : deriveFallbackMachineName(filename, docIndex),
-  };
-
-  const hadExplicitLayout = hasAnyExplicitLayoutBounds(normalized);
-  let graph = parseSeataJsonToGraph(normalized);
-  const autoLaidOut = !hadExplicitLayout && graph.nodes.length > 1;
-
-  if (yamlTemplate !== undefined) {
-    graph = {
-      ...graph,
-      yamlTemplate,
-    };
-  }
-
-  return { graph, autoLaidOut };
-}
-
-function parseSingleSourceFile(
-  file: ImportedSourceFile
-): { entries: ImportedMachineEntry[]; error?: string } {
+function parseSingleSourceFile(file: ImportedSourceFile): {
+  rawMachines: RawParsedMachine[];
+  layouts: ImportedLayoutSidecarEntry[];
+  error?: string;
+} {
   const trimmed = file.content.trim();
   if (!trimmed) {
-    return { entries: [], error: 'File is empty.' };
+    return { rawMachines: [], layouts: [], error: 'File is empty.' };
   }
 
   const lower = file.filename.toLowerCase();
   const isJsonExt = lower.endsWith('.json');
   const isYamlExt = lower.endsWith('.yaml') || lower.endsWith('.yml');
   const looksJson = trimmed.startsWith('{') || trimmed.startsWith('[');
+  const expectsLayout = isLayoutSidecarFilename(file.filename);
 
   if (isJsonExt || (!isYamlExt && looksJson)) {
     try {
       const parsed = JSON.parse(trimmed) as unknown;
-      let rawList: SeataStateMachineJson[] = [];
+      const rawMachines: RawParsedMachine[] = [];
+      const layouts: ImportedLayoutSidecarEntry[] = [];
 
-      if (isSeataMachineObject(parsed)) {
-        rawList = [parsed];
-      } else if (Array.isArray(parsed)) {
-        const valid = parsed.filter(isSeataMachineObject);
-        if (valid.length === 0) {
+      const classifyItem = (item: unknown, idx: number): boolean => {
+        if (isLayoutSidecarObject(item)) {
+          const fallbackName = deriveFallbackMachineName(file.filename, idx);
+          layouts.push({
+            sidecar: normalizeParsedLayoutSidecar(item, fallbackName),
+            filename: file.filename,
+            detectedFormat: 'json',
+          });
+          return true;
+        }
+        if (isSeataMachineObject(item)) {
+          rawMachines.push({
+            rawObj: item,
+            filename: file.filename,
+            docIndex: idx,
+            detectedFormat: 'json',
+          });
+          return true;
+        }
+        return false;
+      };
+
+      if (Array.isArray(parsed)) {
+        parsed.forEach((item, idx) => classifyItem(item, idx));
+        if (rawMachines.length === 0 && layouts.length === 0) {
           return {
-            entries: [],
-            error: 'JSON array does not contain any valid Seata StateMachine object with "States".',
+            rawMachines: [],
+            layouts: [],
+            error:
+              'JSON array does not contain any valid Seata StateMachine or layout sidecar object.',
           };
         }
-        rawList = valid;
-      } else if (
-        isPlainObject(parsed) &&
-        Array.isArray(parsed.stateMachines)
-      ) {
-        const valid = parsed.stateMachines.filter(isSeataMachineObject);
-        if (valid.length === 0) {
+      } else if (isPlainObject(parsed) && Array.isArray(parsed.stateMachines)) {
+        parsed.stateMachines.forEach((item, idx) => classifyItem(item, idx));
+        if (Array.isArray(parsed.layouts)) {
+          parsed.layouts.forEach((item, idx) => classifyItem(item, idx));
+        }
+        if (rawMachines.length === 0 && layouts.length === 0) {
           return {
-            entries: [],
-            error: '"stateMachines" array contains no valid Seata StateMachine objects.',
+            rawMachines: [],
+            layouts: [],
+            error:
+              '"stateMachines" array contains no valid Seata StateMachine objects.',
           };
         }
-        rawList = valid;
-      } else {
+      } else if (!classifyItem(parsed, 0)) {
         return {
-          entries: [],
-          error: 'JSON must be a valid Seata StateMachine object (or array of machines) containing "States".',
+          rawMachines: [],
+          layouts: [],
+          error: expectsLayout
+            ? 'Layout sidecar JSON must declare Type "SEATA_SAGA_LAYOUT" and "States" bounds.'
+            : 'JSON must be a valid Seata StateMachine object (or layout sidecar / array) containing "States".',
         };
       }
 
-      const entries: ImportedMachineEntry[] = rawList.map((rawObj, idx) => {
-        const { graph, autoLaidOut } = buildGraphFromParsedObject(
-          rawObj,
-          file.filename,
-          idx
-        );
-        return {
-          graph,
-          filename: file.filename,
-          detectedFormat: 'json',
-          references: extractSubMachineReferences(graph),
-          autoLaidOut,
-        };
-      });
-
-      return { entries };
+      return { rawMachines, layouts };
     } catch (err) {
       return {
-        entries: [],
+        rawMachines: [],
+        layouts: [],
         error: err instanceof Error ? err.message : 'Invalid JSON syntax.',
       };
     }
   }
 
-  // YAML path (supports both single-document and multi-document `---` YAML)
+  // YAML path (supports single-document and multi-document `---` YAML, including logic + layout pairs)
   try {
     const docs = parseAllDocuments(file.content);
     const nonEmptyDocs = docs.filter((doc) => {
@@ -223,54 +240,64 @@ function parseSingleSourceFile(
     });
 
     if (nonEmptyDocs.length === 0) {
-      return { entries: [], error: 'YAML contains no state machine definitions.' };
+      return {
+        rawMachines: [],
+        layouts: [],
+        error: 'YAML contains no state machine or layout definitions.',
+      };
     }
 
     const rawChunks = splitRawYamlDocuments(file.content);
-    const entries: ImportedMachineEntry[] = [];
+    const rawMachines: RawParsedMachine[] = [];
+    const layouts: ImportedLayoutSidecarEntry[] = [];
 
     for (let i = 0; i < nonEmptyDocs.length; i += 1) {
       const doc = nonEmptyDocs[i];
       if (doc.errors.length > 0) {
         return {
-          entries: [],
+          rawMachines: [],
+          layouts: [],
           error: doc.errors[0].message,
         };
       }
       const js = doc.toJS() as unknown;
-      if (!isSeataMachineObject(js)) {
-        return {
-          entries: [],
-          error:
-            'Invalid Seata StateMachine YAML: missing required "States" mapping.',
-        };
-      }
-
       const templateSlice =
         nonEmptyDocs.length === 1
           ? file.content
           : rawChunks[i] ?? doc.toString();
 
-      const { graph, autoLaidOut } = buildGraphFromParsedObject(
-        js,
-        file.filename,
-        i,
-        templateSlice
-      );
-
-      entries.push({
-        graph,
-        filename: file.filename,
-        detectedFormat: 'yaml',
-        references: extractSubMachineReferences(graph),
-        autoLaidOut,
-      });
+      if (isLayoutSidecarObject(js)) {
+        const fallbackName = deriveFallbackMachineName(file.filename, i);
+        layouts.push({
+          sidecar: normalizeParsedLayoutSidecar(js, fallbackName),
+          filename: file.filename,
+          detectedFormat: 'yaml',
+          layoutYamlTemplate: templateSlice,
+        });
+      } else if (isSeataMachineObject(js)) {
+        rawMachines.push({
+          rawObj: js,
+          filename: file.filename,
+          docIndex: i,
+          detectedFormat: 'yaml',
+          yamlTemplate: templateSlice,
+        });
+      } else {
+        return {
+          rawMachines: [],
+          layouts: [],
+          error: expectsLayout
+            ? 'Invalid layout sidecar YAML: missing required "States" mapping.'
+            : 'Invalid Seata StateMachine YAML: missing required "States" mapping.',
+        };
+      }
     }
 
-    return { entries };
+    return { rawMachines, layouts };
   } catch (err) {
     return {
-      entries: [],
+      rawMachines: [],
+      layouts: [],
       error: err instanceof Error ? err.message : 'Invalid YAML syntax.',
     };
   }
@@ -294,16 +321,18 @@ function countReachableDescendants(
 }
 
 /**
- * Parses one or multiple Seata Saga JSON/YAML files (including multi-document
- * YAML `---` and JSON arrays), resolves parent → child `SubStateMachine`
- * references regardless of file selection order, and identifies the top-level
- * root state machine automatically.
+ * Parses one or multiple Seata Saga JSON/YAML files (including companion
+ * `*.layout.json` / `*.layout.yaml` sidecars, multi-document YAML `---`, and
+ * JSON arrays). Automatically pairs logic files with their layout sidecar files
+ * regardless of file order, resolves parent -> child `SubStateMachine`
+ * references, and identifies the top-level root state machine.
  */
 export function parseSeataImportBundle(
   files: ImportedSourceFile[],
   existingMachineNames?: ReadonlySet<string>
 ): ImportedBundleResult {
-  const allEntries: ImportedMachineEntry[] = [];
+  const allRawMachines: RawParsedMachine[] = [];
+  const allLayouts: ImportedLayoutSidecarEntry[] = [];
   const errors: ImportFileError[] = [];
 
   for (const file of files) {
@@ -311,11 +340,69 @@ export function parseSeataImportBundle(
     if (parsed.error) {
       errors.push({ filename: file.filename, error: parsed.error });
     } else {
-      allEntries.push(...parsed.entries);
+      allRawMachines.push(...parsed.rawMachines);
+      allLayouts.push(...parsed.layouts);
     }
   }
 
-  // Deduplicate by machine Name (last-wins, while recording duplicate warnings)
+  // Index layout sidecars by exact StateMachineName and by normalized filename stem
+  const layoutByMachineName = new Map<string, ImportedLayoutSidecarEntry>();
+  const layoutByStem = new Map<string, ImportedLayoutSidecarEntry>();
+  for (const layoutEntry of allLayouts) {
+    const nameKey = layoutEntry.sidecar.StateMachineName.trim();
+    if (nameKey) {
+      layoutByMachineName.set(nameKey, layoutEntry);
+    }
+    const stem = normalizePairingStem(layoutEntry.filename);
+    if (stem) {
+      layoutByStem.set(stem, layoutEntry);
+    }
+  }
+
+  const matchedLayoutSet = new Set<ImportedLayoutSidecarEntry>();
+  const allEntries: ImportedMachineEntry[] = [];
+
+  for (const item of allRawMachines) {
+    const normalizedObj: SeataStateMachineJson = {
+      ...item.rawObj,
+      Name:
+        typeof item.rawObj.Name === 'string' && item.rawObj.Name.trim()
+          ? item.rawObj.Name.trim()
+          : deriveFallbackMachineName(item.filename, item.docIndex),
+    };
+
+    const stem = normalizePairingStem(item.filename);
+    const matchedLayout =
+      layoutByMachineName.get(normalizedObj.Name) ??
+      (stem ? layoutByStem.get(stem) : undefined);
+
+    if (matchedLayout) {
+      matchedLayoutSet.add(matchedLayout);
+    }
+
+    const combined = combineSeataMachineAndLayout(
+      normalizedObj,
+      matchedLayout?.sidecar ?? null,
+      {
+        yamlTemplate: item.yamlTemplate,
+        layoutYamlTemplate: matchedLayout?.layoutYamlTemplate,
+      }
+    );
+
+    allEntries.push({
+      graph: combined.graph,
+      filename: item.filename,
+      layoutFilename: matchedLayout?.filename,
+      layoutSource: combined.layoutSource,
+      detectedFormat: item.detectedFormat,
+      references: extractSubMachineReferences(combined.graph),
+      autoLaidOut: combined.layoutSource === 'auto' && combined.graph.nodes.length > 1,
+    });
+  }
+
+  const unpairedLayouts = allLayouts.filter((l) => !matchedLayoutSet.has(l));
+
+  // Deduplicate machines by Name (last-wins, while recording duplicate warnings)
   const filesByName = new Map<string, string[]>();
   const dedupedMap = new Map<string, ImportedMachineEntry>();
   const insertionOrder: string[] = [];
@@ -340,6 +427,10 @@ export function parseSeataImportBundle(
   });
 
   const machines = insertionOrder.map((name) => dedupedMap.get(name)!);
+  const pairedLayoutCount = machines.filter(
+    (m) => m.layoutSource === 'sidecar'
+  ).length;
+
   if (machines.length === 0) {
     return {
       machines: [],
@@ -350,7 +441,9 @@ export function parseSeataImportBundle(
       missingReferences: [],
       duplicateNames,
       errors,
-      primaryFormat: 'json',
+      primaryFormat: allLayouts[0]?.detectedFormat ?? 'json',
+      pairedLayoutCount: 0,
+      unpairedLayouts,
     };
   }
 
@@ -390,11 +483,7 @@ export function parseSeataImportBundle(
     }
   }
 
-  // Pick the optimal root machine:
-  // 1. Prefer inDegree === 0 (true top-level parent, never referenced as a child)
-  // 2. Prefer highest total reachable imported descendants
-  // 3. Prefer highest direct child count
-  // 4. Preserve original selection order as tie-breaker
+  // Pick the optimal root machine
   const ranked = [...machines].sort((a, b) => {
     const aName = a.graph.meta.name;
     const bName = b.graph.meta.name;
@@ -419,8 +508,7 @@ export function parseSeataImportBundle(
   const rootEntry = ranked[0];
   const rootMachineName = rootEntry.graph.meta.name;
 
-  // Order machines top-down: root first, then reachable children in BFS depth order,
-  // then any remaining linked/standalone machines.
+  // Order machines top-down: root first, then reachable children in BFS order
   const orderedNames: string[] = [];
   const visitedOrder = new Set<string>();
   const bfsQueue: string[] = [rootMachineName];
@@ -460,42 +548,138 @@ export function parseSeataImportBundle(
     duplicateNames,
     errors,
     primaryFormat: rootEntry.detectedFormat,
+    pairedLayoutCount,
+    unpairedLayouts,
+  };
+}
+
+export interface AppliedStandaloneLayoutInfo {
+  layoutFilename: string;
+  targetMachineName: string;
+  matchedStates: number;
+}
+
+/**
+ * Applies any standalone `.layout.json` / `.layout.yaml` sidecar files directly
+ * onto matching machines already present in the workspace (preserving undo history).
+ */
+export function applyStandaloneLayoutsToWorkspace(
+  ws: SubMachineWorkspaceState,
+  layouts: ImportedLayoutSidecarEntry[],
+  activeMachineName?: string
+): {
+  workspace: SubMachineWorkspaceState;
+  applied: AppliedStandaloneLayoutInfo[];
+} {
+  if (layouts.length === 0) {
+    return { workspace: ws, applied: [] };
+  }
+
+  const nextRegistry: Record<string, SagaGraph> = { ...ws.registry };
+  const nextHistory = { ...ws.historyByMachine };
+  const applied: AppliedStandaloneLayoutInfo[] = [];
+
+  for (const entry of layouts) {
+    const requestedName = entry.sidecar.StateMachineName.trim();
+    let targetName =
+      requestedName && nextRegistry[requestedName] ? requestedName : '';
+
+    // If user imported a single standalone layout file whose name doesn't match
+    // registry keys, fall back to active machine if at least one state overlaps.
+    if (!targetName && layouts.length === 1 && activeMachineName && nextRegistry[activeMachineName]) {
+      const activeGraph = nextRegistry[activeMachineName];
+      const activeStateSet = new Set(activeGraph.nodes.map((n) => n.name));
+      const hasOverlap = Object.keys(entry.sidecar.States).some((s) =>
+        activeStateSet.has(s)
+      );
+      if (hasOverlap || entry.sidecar.Start?.bounds) {
+        targetName = activeMachineName;
+      }
+    }
+
+    if (!targetName) continue;
+
+    const prevGraph = nextRegistry[targetName];
+    const result = applyLayoutSidecarToGraph(
+      prevGraph,
+      entry.sidecar,
+      entry.layoutYamlTemplate
+    );
+
+    nextRegistry[targetName] = result.graph;
+    const prevHist = nextHistory[targetName] ?? { past: [], future: [] };
+    nextHistory[targetName] = {
+      past: [...prevHist.past.slice(-39), prevGraph],
+      future: [],
+    };
+
+    applied.push({
+      layoutFilename: entry.filename,
+      targetMachineName: targetName,
+      matchedStates: result.matchedStates,
+    });
+  }
+
+  if (applied.length === 0) {
+    return { workspace: ws, applied: [] };
+  }
+
+  return {
+    workspace: {
+      ...ws,
+      registry: nextRegistry,
+      historyByMachine: nextHistory,
+    },
+    applied,
   };
 }
 
 /**
  * Applies a parsed multi-file / multi-document import bundle to the workspace
- * registry so all parent and child machines are immediately navigable via
- * double-click drill-down and recursive simulation.
+ * registry so all parent and child machines (with auto-combined layout sidecars)
+ * are immediately navigable via double-click drill-down and recursive simulation.
  */
 export function applyImportedBundleToWorkspace(
   ws: SubMachineWorkspaceState,
   bundle: ImportedBundleResult
 ): SubMachineWorkspaceState {
-  if (bundle.machines.length === 0 || !bundle.rootMachineName) {
-    return ws;
-  }
+  let nextWs = ws;
 
-  const nextRegistry: Record<string, SagaGraph> = { ...ws.registry };
-  const nextHistory = { ...ws.historyByMachine };
+  if (bundle.machines.length > 0 && bundle.rootMachineName) {
+    const nextRegistry: Record<string, SagaGraph> = { ...ws.registry };
+    const nextHistory = { ...ws.historyByMachine };
 
-  for (const entry of bundle.machines) {
-    const name = entry.graph.meta.name;
-    const prev = nextRegistry[name];
-    nextRegistry[name] = entry.graph;
+    for (const entry of bundle.machines) {
+      const name = entry.graph.meta.name;
+      const prev = nextRegistry[name];
+      nextRegistry[name] = entry.graph;
 
-    if (prev) {
-      const prevHist = nextHistory[name] ?? { past: [], future: [] };
-      nextHistory[name] = {
-        past: [...prevHist.past.slice(-39), prev],
-        future: [],
-      };
+      if (prev) {
+        const prevHist = nextHistory[name] ?? { past: [], future: [] };
+        nextHistory[name] = {
+          past: [...prevHist.past.slice(-39), prev],
+          future: [],
+        };
+      }
     }
+
+    nextWs = {
+      registry: nextRegistry,
+      historyByMachine: nextHistory,
+      navStack: [{ machineName: bundle.rootMachineName }],
+    };
   }
 
-  return {
-    registry: nextRegistry,
-    historyByMachine: nextHistory,
-    navStack: [{ machineName: bundle.rootMachineName }],
-  };
+  if (bundle.unpairedLayouts.length > 0) {
+    const activeName =
+      nextWs.navStack[nextWs.navStack.length - 1]?.machineName;
+    const { workspace: withLayouts } = applyStandaloneLayoutsToWorkspace(
+      nextWs,
+      bundle.unpairedLayouts,
+      activeName
+    );
+    nextWs = withLayouts;
+  }
+
+  return nextWs;
 }

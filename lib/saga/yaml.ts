@@ -16,7 +16,7 @@ import {
   serializeGraphToSeataJson,
 } from './serializer';
 
-const YAML_STRINGIFY_OPTIONS = {
+export const YAML_STRINGIFY_OPTIONS = {
   indent: 2,
   lineWidth: 100,
 };
@@ -73,6 +73,14 @@ function reconcileSeq(
       seq.items.push(doc.createNode(nextArr[i]));
     }
   }
+}
+
+export function reconcileYamlMap(
+  doc: Document,
+  map: YAMLMap,
+  nextObj: Record<string, unknown>
+): void {
+  reconcileMap(doc, map, nextObj);
 }
 
 function reconcileMap(

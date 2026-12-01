@@ -10,14 +10,18 @@ export type WorkspaceView = 'canvas' | 'split' | 'json' | 'simulate';
 interface TopHeaderProps {
   activeView: WorkspaceView;
   onChangeView: (view: WorkspaceView) => void;
-  onExportJson: () => void;
+  onPrimaryExport: () => void;
+  primaryExportLabel?: string;
+  primaryExportTitle?: string;
   locale: Locale;
 }
 
 export default function TopHeader({
   activeView,
   onChangeView,
-  onExportJson,
+  onPrimaryExport,
+  primaryExportLabel,
+  primaryExportTitle,
   locale,
 }: TopHeaderProps) {
   const t = UI_COPY[locale];
@@ -79,11 +83,13 @@ export default function TopHeader({
       <div className="flex items-center shrink-0">
         <button
           type="button"
-          onClick={onExportJson}
+          data-testid="btn-header-primary-export"
+          onClick={onPrimaryExport}
+          title={primaryExportTitle}
           className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 dark:bg-blue-600 dark:hover:bg-blue-500 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2"
         >
           <Download className="w-3.5 h-3.5" />
-          <span>{t.exportJson}</span>
+          <span>{primaryExportLabel ?? t.exportSplitBundle}</span>
         </button>
       </div>
     </header>

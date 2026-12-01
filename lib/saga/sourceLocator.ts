@@ -268,3 +268,102 @@ export function locateSelectionInSource(
 
   return block;
 }
+
+function findJsonTopKeyBlock(lines: string[], keyName: string): SourceRange | null {
+  const keyRegex = new RegExp(`^\\s*"${escapeRegExp(keyName)}"\\s*:\\s*\\{`);
+  for (let i = 0; i < lines.length; i += 1) {
+    if (keyRegex.test(lines[i])) {
+      let depth = countBracesOutsideStrings(lines[i]);
+      let endIdx = i;
+      for (let j = i + 1; j < lines.length && depth > 0; j += 1) {
+        depth += countBracesOutsideStrings(lines[j]);
+        endIdx = j;
+      }
+      return {
+        startLine: i + 1,
+        endLine: endIdx + 1,
+        label: keyName,
+      };
+    }
+  }
+  return null;
+}
+
+function findYamlTopKeyBlock(lines: string[], keyName: string): SourceRange | null {
+  const escaped = escapeRegExp(keyName);
+  const keyRegex = new RegExp(`^\\s*(?:${escaped}|"${escaped}"|'${escaped}')\\s*:\\s*(#.*)?$`);
+  for (let i = 0; i < lines.length; i += 1) {
+    if (keyRegex.test(lines[i])) {
+      const keyIndent = getIndent(lines[i]);
+      let endIdx = i;
+      for (let j = i + 1; j < lines.length; j += 1) {
+        const trimmed = lines[j].trim();
+        if (!trimmed) continue;
+        const indent = getIndent(lines[j]);
+        if (trimmed.startsWith('#')) {
+          if (indent <= keyIndent) break;
+          endIdx = j;
+          continue;
+        }
+        if (indent <= keyIndent) break;
+        endIdx = j;
+      }
+      return {
+        startLine: i + 1,
+        endLine: endIdx + 1,
+        label: keyName,
+      };
+    }
+  }
+  return null;
+}
+
+/**
+ * Locates the corresponding bounds or edge sourceAnchor block inside a standalone
+ * Layout Sidecar file (`*.layout.json` / `*.layout.yaml`).
+ */
+export function locateSelectionInLayoutSource(
+  layoutSourceText: string,
+  format: 'json' | 'yaml',
+  target: SourceLocateTarget
+): SourceRange | null {
+  if (!layoutSourceText) return null;
+  const lines = layoutSourceText.split('\n');
+
+  if (target.kind === 'node') {
+    if (target.nodeId === START_NODE_ID || target.nodeName === 'Start') {
+      return format === 'json'
+        ? findJsonTopKeyBlock(lines, 'Start')
+        : findYamlTopKeyBlock(lines, 'Start');
+    }
+    return format === 'json'
+      ? findJsonStateBlock(lines, target.nodeName)
+      : findYamlStateBlock(lines, target.nodeName);
+  }
+
+  // Edge target: highlight pinned edge anchor inside source state if present, else source state bounds
+  if (target.source === START_NODE_ID) {
+    return format === 'json'
+      ? findJsonTopKeyBlock(lines, 'Start')
+      : findYamlTopKeyBlock(lines, 'Start');
+  }
+
+  const block =
+    format === 'json'
+      ? findJsonStateBlock(lines, target.source)
+      : findYamlStateBlock(lines, target.source);
+  if (!block) return null;
+
+  const targetEsc = escapeRegExp(target.target);
+  const edgeLabel = `${target.source} → ${target.target}`;
+  const rx =
+    format === 'json'
+      ? new RegExp(`"${targetEsc}"\\s*:`)
+      : new RegExp(`^\\s*(?:${targetEsc}|"${targetEsc}"|'${targetEsc}')\\s*:`);
+
+  return (
+    findLineInRange(lines, block.startLine, block.endLine, rx, edgeLabel) ??
+    block
+  );
+}
+
