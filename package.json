@@ -5,12 +5,14 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
-    "build:pages": "BUILD_TARGET=github-pages next build",
+    "build:pages": "NODE_ENV=production BUILD_TARGET=github-pages next build",
     "start": "next start",
     "lint": "eslint .",
     "clean": "next clean"
   },
   "dependencies": {
+    "@fontsource/jetbrains-mono": "^5.3.0",
+    "@fontsource/plus-jakarta-sans": "^5.3.0",
     "@google/genai": "^3.6.1",
     "@hookform/resolvers": "^5.2.1",
     "@types/js-yaml": "^4.0.9",
