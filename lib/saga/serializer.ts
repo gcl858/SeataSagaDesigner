@@ -9,9 +9,10 @@ import {
   SeataStateMachineJson,
   SeataStateType,
 } from './types';
-import { computeGraphEdgeRoutes, estimateEdgeLabelSize } from './edgeRouting';
 import { AiLayoutStyle } from './aiLayout';
 import { computeAutoLayout } from './autoLayout';
+export { exportGraphToSvg } from './svgExporter';
+export type { SvgExportOptions } from './svgExporter';
 
 export const START_NODE_ID = '__START__';
 
@@ -459,120 +460,4 @@ export function autoLayoutGraph(
   style: AiLayoutStyle = 'horizontal-swimlane'
 ): SagaGraph {
   return computeAutoLayout(graph, style);
-}
-
-function escapeXml(str: string): string {
-  return str
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
-
-export function exportGraphToSvg(graph: SagaGraph): string {
-  if (graph.nodes.length === 0) {
-    return '<svg xmlns="http://www.w3.org/2000/svg" width="800" height="400"></svg>';
-  }
-  const minX = Math.min(...graph.nodes.map((n) => n.x)) - 60;
-  const minY = Math.min(...graph.nodes.map((n) => n.y)) - 60;
-  const maxX = Math.max(...graph.nodes.map((n) => n.x + n.width)) + 80;
-  const maxY = Math.max(...graph.nodes.map((n) => n.y + n.height)) + 80;
-  const width = Math.max(600, maxX - minX);
-  const height = Math.max(360, maxY - minY);
-
-  const routedEdges = computeGraphEdgeRoutes(graph.nodes, graph.edges);
-
-  const edgesSvg = graph.edges
-    .map((e) => {
-      const route = routedEdges.get(e.id);
-      if (!route) return '';
-      const stroke =
-        e.type === 'Compensation'
-          ? '#4F46E5'
-          : e.type === 'Catch'
-            ? '#D97706'
-            : '#475569';
-      const dash =
-        e.type === 'Compensation'
-          ? ' stroke-dasharray="6,4"'
-          : e.type === 'Catch'
-            ? ' stroke-dasharray="4,3"'
-            : '';
-      return `<path d="${route.path}" fill="none" stroke="${stroke}" stroke-width="2"${dash} marker-end="url(#arrow)" />`;
-    })
-    .join('\n  ');
-
-  const edgeLabelsSvg = graph.edges
-    .map((e) => {
-      const route = routedEdges.get(e.id);
-      if (!route || !route.labelText) return '';
-      const display =
-        route.labelText.length > 34
-          ? `${route.labelText.slice(0, 33)}…`
-          : route.labelText;
-      const { width: lw, height: lh } = estimateEdgeLabelSize(display);
-      const stroke =
-        e.type === 'Compensation'
-          ? '#4F46E5'
-          : e.type === 'Catch'
-            ? '#B45309'
-            : '#334155';
-      const rx = Math.round(route.labelPos.x - lw / 2);
-      const ry = Math.round(route.labelPos.y - lh / 2);
-      return `<g><rect x="${rx}" y="${ry}" width="${lw}" height="${lh}" rx="4" fill="#FFFFFF" fill-opacity="0.95" stroke="#CBD5E1" stroke-width="1" /><text x="${route.labelPos.x}" y="${route.labelPos.y + 4}" font-family="ui-monospace, monospace" font-size="10.5" font-weight="500" fill="${stroke}" text-anchor="middle">${escapeXml(display)}</text></g>`;
-    })
-    .join('\n  ');
-
-  const nodesSvg = graph.nodes
-    .map((n) => {
-      const cx = n.x + n.width / 2;
-      const cy = n.y + n.height / 2;
-      if (n.type === 'StartState' || n.type === 'Succeed' || n.type === 'Fail' || n.type === 'CompensationTrigger') {
-        const r = Math.min(n.width, n.height) / 2;
-        const stroke =
-          n.type === 'Succeed' || n.type === 'StartState'
-            ? '#059669'
-            : n.type === 'Fail'
-              ? '#DC2626'
-              : '#4F46E5';
-        const sw = n.type === 'Succeed' || n.type === 'Fail' ? 3 : 2;
-        return `<g><circle cx="${cx}" cy="${cy}" r="${r}" fill="#FFFFFF" stroke="${stroke}" stroke-width="${sw}" /><text x="${cx}" y="${cy + r + 16}" font-family="sans-serif" font-size="12" font-weight="600" fill="#0F172A" text-anchor="middle">${escapeXml(n.name)}</text></g>`;
-      }
-      if (n.type === 'Choice') {
-        const pts = `${cx},${n.y} ${n.x + n.width},${cy} ${cx},${n.y + n.height} ${n.x},${cy}`;
-        return `<g><polygon points="${pts}" fill="#FFFBEB" stroke="#D97706" stroke-width="2" /><text x="${cx}" y="${n.y + n.height + 16}" font-family="sans-serif" font-size="11" font-weight="600" fill="#92400E" text-anchor="middle">${escapeXml(n.name)}</text></g>`;
-      }
-      const stroke = n.isForCompensation ? '#4F46E5' : '#2563EB';
-      const fill = n.isForCompensation ? '#EEF2FF' : '#FFFFFF';
-      const sub =
-        n.type === 'ServiceTask'
-          ? `${n.serviceName || ''}.${n.serviceMethod || ''}`
-          : n.type === 'ScriptTask'
-            ? `${n.scriptType || 'groovy'} script`
-            : n.stateMachineName || 'SubStateMachine';
-      return `<g><rect x="${n.x}" y="${n.y}" width="${n.width}" height="${n.height}" rx="10" fill="${fill}" stroke="${stroke}" stroke-width="2" /><text x="${cx}" y="${cy - 4}" font-family="sans-serif" font-size="12" font-weight="600" fill="#0F172A" text-anchor="middle">${escapeXml(n.name)}</text><text x="${cx}" y="${cy + 14}" font-family="monospace" font-size="10" fill="#475569" text-anchor="middle">${escapeXml(sub)}</text></g>`;
-    })
-    .join('\n  ');
-
-  const catchMarkersSvg = graph.edges
-    .map((e) => {
-      const route = routedEdges.get(e.id);
-      if (!route || !route.catchAnchor) return '';
-      const { x, y } = route.catchAnchor.borderPoint;
-      return `<g data-catch-marker="${escapeXml(e.id)}" data-catch-side="${route.catchAnchor.side}"><circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="9" fill="#FFFBEB" stroke="#D97706" stroke-width="2" /><text x="${x.toFixed(1)}" y="${(y + 3.5).toFixed(1)}" font-family="sans-serif" font-size="10" font-weight="700" fill="#B45309" text-anchor="middle">!</text></g>`;
-    })
-    .filter(Boolean)
-    .join('\n  ');
-
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${minX} ${minY} ${width} ${height}" width="${width}" height="${height}" style="background:#F8FAFC">
-  <defs>
-    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-      <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569" />
-    </marker>
-  </defs>
-  ${edgesSvg}
-  ${nodesSvg}
-  ${catchMarkersSvg}
-  ${edgeLabelsSvg}
-</svg>`;
 }

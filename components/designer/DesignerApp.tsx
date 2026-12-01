@@ -79,6 +79,12 @@ import {
   HostDiagnosticItem,
   parseInitialEmbedParams,
 } from '@/lib/saga/hostBridge';
+import {
+  copyPngBlobToClipboard,
+  copyTextToClipboard,
+  downloadRawBlob,
+  svgStringToPngBlob,
+} from '@/lib/saga/diagramExportClient';
 import TopHeader, { WorkspaceView } from './TopHeader';
 import WorkspaceToolbar, { readSelectedImportFiles } from './WorkspaceToolbar';
 import SubMachineBreadcrumb from './SubMachineBreadcrumb';
@@ -98,6 +104,7 @@ const DEFAULT_SPLIT_PANEL_WIDTH = 480;
 const MIN_SPLIT_PANEL_WIDTH = 340;
 const MAX_SPLIT_PANEL_WIDTH = 780;
 const SPLIT_WIDTH_STORAGE_KEY = 'seata_saga_split_panel_width';
+const DIAGRAM_HEADER_LEGEND_STORAGE_KEY = 'seata_saga_export_header_legend';
 
 function clampSplitPanelWidth(width: number): number {
   const viewportCap =
@@ -230,6 +237,18 @@ export default function DesignerApp() {
       BUILTIN_SUB_MACHINES_JSON
     )
   );
+  const [includeDiagramHeaderLegend, setIncludeDiagramHeaderLegend] =
+    useState<boolean>(() => {
+      if (typeof window === 'undefined') return true;
+      try {
+        const stored = window.localStorage.getItem(
+          DIAGRAM_HEADER_LEGEND_STORAGE_KEY
+        );
+        return stored === '0' ? false : true;
+      } catch {
+        return true;
+      }
+    });
   const graph = getActiveGraph(workspace);
   const activeMachineName = getActiveMachineName(workspace);
   const { past, future } = getActiveHistory(workspace);
@@ -1520,8 +1539,31 @@ export default function DesignerApp() {
     }
   }, [fileMode, sourceFormat, handleExportCombined, handleExportSplitZip]);
 
+  const handleToggleDiagramHeaderLegend = useCallback(() => {
+    setIncludeDiagramHeaderLegend((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(
+          DIAGRAM_HEADER_LEGEND_STORAGE_KEY,
+          next ? '1' : '0'
+        );
+      } catch {
+        // ignore storage quota / privacy restrictions
+      }
+      return next;
+    });
+  }, []);
+
+  const buildCurrentExportSvg = useCallback(() => {
+    return exportGraphToSvg(graph, {
+      includeHeader: includeDiagramHeaderLegend,
+      includeLegend: includeDiagramHeaderLegend,
+      locale,
+    });
+  }, [graph, includeDiagramHeaderLegend, locale]);
+
   const handleExportSvg = useCallback(() => {
-    const svg = exportGraphToSvg(graph);
+    const svg = buildCurrentExportSvg();
     const filename = `${graph.meta.name || 'seata-saga-statemachine'}.svg`;
     if (hostBridgeRef.current?.isEmbedded) {
       hostBridgeRef.current.send({
@@ -1531,14 +1573,87 @@ export default function DesignerApp() {
         mimeType: 'image/svg+xml',
       });
     } else {
-      downloadBlob(filename, svg, 'image/svg+xml');
+      downloadBlob(filename, svg, 'image/svg+xml;charset=utf-8');
     }
     showNotice(
       locale === 'zh-TW'
-        ? `已匯出向量圖 ${filename}`
-        : `Exported diagram ${filename}`
+        ? `已匯出純白高對比向量圖 ${filename}`
+        : `Exported white high-contrast SVG ${filename}`
     );
-  }, [graph, locale, showNotice]);
+  }, [buildCurrentExportSvg, graph.meta.name, locale, showNotice]);
+
+  const handleExportPng = useCallback(
+    async (scale: 2 | 3) => {
+      try {
+        const svg = buildCurrentExportSvg();
+        const { blob, width, height, effectiveScale } = await svgStringToPngBlob(
+          svg,
+          scale
+        );
+        const filename = `${graph.meta.name || 'seata-saga-statemachine'}@${scale}x.png`;
+        downloadRawBlob(filename, blob);
+        const clampedNote =
+          effectiveScale < scale
+            ? locale === 'zh-TW'
+              ? `（已自動調整為 ${effectiveScale}x 以符合畫布上限）`
+              : ` (clamped to ${effectiveScale}x for canvas limit)`
+            : '';
+        showNotice(
+          locale === 'zh-TW'
+            ? `已匯出純白高對比 PNG ${filename} (${width}×${height})${clampedNote}`
+            : `Exported PNG ${filename} (${width}×${height})${clampedNote}`
+        );
+      } catch {
+        showNotice(
+          locale === 'zh-TW'
+            ? 'PNG 轉繪失敗，建議改用「匯出 SVG」取得無損向量圖。'
+            : 'PNG rasterization failed. Please export SVG instead.'
+        );
+      }
+    },
+    [buildCurrentExportSvg, graph.meta.name, locale, showNotice]
+  );
+
+  const handleCopySvg = useCallback(async () => {
+    const svg = buildCurrentExportSvg();
+    const ok = await copyTextToClipboard(svg);
+    showNotice(
+      ok
+        ? locale === 'zh-TW'
+          ? '已複製白底高對比 SVG 原始碼至剪貼簿'
+          : 'Copied high-contrast SVG source to clipboard'
+        : locale === 'zh-TW'
+          ? '剪貼簿權限受限，請改用「匯出 SVG」下載檔案。'
+          : 'Clipboard access blocked. Please download the SVG file instead.'
+    );
+  }, [buildCurrentExportSvg, locale, showNotice]);
+
+  const handleCopyPng = useCallback(async () => {
+    try {
+      const svg = buildCurrentExportSvg();
+      const { blob, width, height } = await svgStringToPngBlob(svg, 2);
+      const status = await copyPngBlobToClipboard(blob);
+      if (status === 'copied') {
+        showNotice(
+          locale === 'zh-TW'
+            ? `已複製 2x 高解析度 PNG 圖片至剪貼簿 (${width}×${height})`
+            : `Copied 2x PNG image to clipboard (${width}×${height})`
+        );
+      } else {
+        showNotice(
+          locale === 'zh-TW'
+            ? '目前瀏覽器環境不支援直接寫入圖片剪貼簿，請改點「PNG 2x」下載或「複製 SVG」。'
+            : 'Image clipboard is restricted in this browser context. Use PNG 2x download or Copy SVG.'
+        );
+      }
+    } catch {
+      showNotice(
+        locale === 'zh-TW'
+          ? '圖片複製失敗，請改點「PNG 2x」下載或「複製 SVG」。'
+          : 'Failed to copy PNG image. Use PNG 2x download or Copy SVG.'
+      );
+    }
+  }, [buildCurrentExportSvg, locale, showNotice]);
 
   // Simulation runners
   const parseSimContext = (): Record<string, unknown> | null => {
@@ -2017,6 +2132,11 @@ export default function DesignerApp() {
         onExportLayoutOnly={handleExportLayoutOnly}
         onExportCombined={handleExportCombined}
         onExportSvg={handleExportSvg}
+        onExportPng={handleExportPng}
+        onCopySvg={handleCopySvg}
+        onCopyPng={handleCopyPng}
+        includeDiagramHeaderLegend={includeDiagramHeaderLegend}
+        onToggleDiagramHeaderLegend={handleToggleDiagramHeaderLegend}
         errorCount={errorCount}
         warningCount={warningCount}
         validationOpen={validationOpen}
