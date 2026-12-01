@@ -184,3 +184,35 @@ test('parseSeataImportBundle reports partial syntax errors, missing child refs, 
   assert.equal(bundle.missingReferences.length, 1);
   assert.equal(bundle.missingReferences[0].missingSubMachine, 'customPaymentSubSaga');
 });
+
+test('parseSeataImportBundle forces isForCompensation=true for CompensateState targets missing the flag', () => {
+  const yamlWithoutCompFlag = `
+Name: batchCompFlow
+StartState: DeductBalance
+Version: 0.0.1
+States:
+  DeductBalance:
+    Type: ServiceTask
+    ServiceName: balanceService
+    ServiceMethod: deduct
+    CompensateState: RefundBalance
+    Next: Done
+  RefundBalance:
+    Type: ServiceTask
+    ServiceName: balanceService
+    ServiceMethod: refund
+  Done:
+    Type: Succeed
+`;
+
+  const bundle = parseSeataImportBundle([
+    { filename: 'batchCompFlow.saga.yaml', content: yamlWithoutCompFlag },
+  ]);
+
+  assert.equal(bundle.errors.length, 0);
+  assert.equal(bundle.machines.length, 1);
+  const refundNode = bundle.machines[0].graph.nodes.find(
+    (n) => n.id === 'RefundBalance'
+  )!;
+  assert.equal(refundNode.isForCompensation, true);
+});

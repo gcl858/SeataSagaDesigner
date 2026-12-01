@@ -171,3 +171,34 @@ States:
   assert.ok(exportedRenamed.includes('LockInventory:'));
   assert.ok(exportedRenamed.includes('ServiceMethod: reserveV2 # 扣減庫存方法'));
 });
+
+test('parseSeataYamlToGraph forces IsForCompensation: true on CompensateState target and preserves comments on export', () => {
+  const rawYaml = `# 現金入金流程
+Name: cashDepositFlow
+StartState: CallCoreForward
+Version: 0.0.1
+States:
+  CallCoreForward:
+    Type: ServiceTask
+    ServiceName: coreService
+    ServiceMethod: deposit
+    CompensateState: RollbackCore
+    Next: Done
+  # 反向沖正節點（未明確填寫 IsForCompensation）
+  RollbackCore:
+    Type: ServiceTask
+    ServiceName: coreService
+    ServiceMethod: rollbackDeposit # 沖正方法
+  Done:
+    Type: Succeed
+`;
+
+  const graph = parseSeataYamlToGraph(rawYaml);
+  const rollbackNode = graph.nodes.find((n) => n.id === 'RollbackCore')!;
+  assert.equal(rollbackNode.isForCompensation, true);
+
+  const exportedYaml = serializeGraphToSeataYaml(graph, { includeLayout: false });
+  assert.ok(exportedYaml.includes('# 反向沖正節點（未明確填寫 IsForCompensation）'));
+  assert.ok(exportedYaml.includes('ServiceMethod: rollbackDeposit # 沖正方法'));
+  assert.ok(exportedYaml.includes('IsForCompensation: true'));
+});

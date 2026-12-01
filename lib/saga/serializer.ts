@@ -84,6 +84,17 @@ export function parseSeataJsonToGraph(raw: SeataStateMachineJson): SagaGraph {
   const stateNames = Object.keys(states);
   let hasAnyLayout = Boolean(raw.style?.bounds);
 
+  const compensationTargetSet = new Set<string>();
+  for (const stateName of stateNames) {
+    const compState = states[stateName]?.CompensateState;
+    if (
+      typeof compState === 'string' &&
+      Object.prototype.hasOwnProperty.call(states, compState)
+    ) {
+      compensationTargetSet.add(compState);
+    }
+  }
+
   stateNames.forEach((stateName, index) => {
     const def = states[stateName];
     const type: SeataStateType = def.Type ?? 'ServiceTask';
@@ -120,7 +131,9 @@ export function parseSeataJsonToGraph(raw: SeataStateMachineJson): SagaGraph {
       parameterTypes: def.ParameterTypes ? [...def.ParameterTypes] : undefined,
       isAsync: def.IsAsync,
       isPersist: def.IsPersist,
-      isForCompensation: def.IsForCompensation,
+      isForCompensation: compensationTargetSet.has(stateName)
+        ? true
+        : def.IsForCompensation,
       isForUpdate: def.IsForUpdate,
       inputJson: def.Input !== undefined ? safeStringify(def.Input) : undefined,
       outputJson: def.Output !== undefined ? safeStringify(def.Output) : undefined,
@@ -276,6 +289,7 @@ export function serializeGraphToSeataJson(
     if (node.type === 'ScriptTask') {
       def.ScriptType = node.scriptType || 'groovy';
       if (node.scriptContent !== undefined) def.ScriptContent = node.scriptContent;
+      if (node.isForCompensation) def.IsForCompensation = true;
     }
 
     if (node.type === 'SubStateMachine') {

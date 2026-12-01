@@ -11,6 +11,7 @@ import {
   autoLayoutGraph,
   exportGraphToSvg,
 } from './serializer';
+import { validateSagaGraph } from './validator';
 
 test('round-trips official reduceInventoryAndBalance Seata JSON without losing semantics', () => {
   const graph = parseSeataJsonToGraph(REDUCE_INVENTORY_AND_BALANCE_JSON);
@@ -141,4 +142,76 @@ test('autoLayoutGraph places Catch-only ServiceTask (NotifyOpsIfNeeded) cleanly 
   const relaidOut = autoLayoutGraph(restored);
   const relaidCatch = relaidOut.edges.find((e) => e.type === 'Catch')!;
   assert.equal(relaidCatch.sourceAnchor, undefined);
+});
+
+test('parseSeataJsonToGraph forces isForCompensation=true on CompensateState targets when omitted or false', () => {
+  const graph = parseSeataJsonToGraph({
+    Name: 'implicitCompensationDemo',
+    StartState: 'ReserveInventory',
+    Version: '0.0.1',
+    States: {
+      ReserveInventory: {
+        Type: 'ServiceTask',
+        ServiceName: 'inventoryService',
+        ServiceMethod: 'reserve',
+        CompensateState: 'RollbackInventory',
+        Next: 'RunScriptStep',
+      },
+      RollbackInventory: {
+        Type: 'ServiceTask',
+        ServiceName: 'inventoryService',
+        ServiceMethod: 'rollback',
+        // Intentionally omit IsForCompensation
+      },
+      RunScriptStep: {
+        Type: 'ServiceTask',
+        ServiceName: 'orderService',
+        ServiceMethod: 'confirm',
+        CompensateState: 'CleanupScript',
+        Next: 'InvokeSubFlow',
+      },
+      CleanupScript: {
+        Type: 'ScriptTask',
+        ScriptType: 'groovy',
+        ScriptContent: 'return true',
+        IsForCompensation: false, // Explicitly false should still be forced to true
+      },
+      InvokeSubFlow: {
+        Type: 'ServiceTask',
+        ServiceName: 'billingService',
+        ServiceMethod: 'charge',
+        CompensateState: 'CompensateSubFlow',
+        Next: 'Succeed',
+      },
+      CompensateSubFlow: {
+        Type: 'SubStateMachine',
+        StateMachineName: 'refundSubSaga',
+        // Intentionally omit IsForCompensation
+      },
+      Succeed: { Type: 'Succeed' },
+    },
+  });
+
+  const forwardNode = graph.nodes.find((n) => n.id === 'ReserveInventory')!;
+  const compService = graph.nodes.find((n) => n.id === 'RollbackInventory')!;
+  const compScript = graph.nodes.find((n) => n.id === 'CleanupScript')!;
+  const compSub = graph.nodes.find((n) => n.id === 'CompensateSubFlow')!;
+
+  assert.equal(forwardNode.isForCompensation, undefined);
+  assert.equal(compService.isForCompensation, true);
+  assert.equal(compScript.isForCompensation, true);
+  assert.equal(compSub.isForCompensation, true);
+
+  const serialized = serializeGraphToSeataJson(graph, { includeLayout: false });
+  assert.equal(serialized.States.ReserveInventory.IsForCompensation, undefined);
+  assert.equal(serialized.States.RollbackInventory.IsForCompensation, true);
+  assert.equal(serialized.States.CleanupScript.IsForCompensation, true);
+  assert.equal(serialized.States.CompensateSubFlow.IsForCompensation, true);
+
+  const issues = validateSagaGraph(graph);
+  const danglingCompIssue = issues.find(
+    (issue) =>
+      issue.code === 'DANGLING_SERVICE_TASK' && issue.nodeId === 'RollbackInventory'
+  );
+  assert.equal(danglingCompIssue, undefined);
 });
