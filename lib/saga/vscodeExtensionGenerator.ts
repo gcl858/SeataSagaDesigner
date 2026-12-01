@@ -821,6 +821,7 @@ export function buildExtensionReadmeMd(options: VsCodeExtensionOptions): string 
 - **Custom Editor 與雙欄並排同步**：開啟 \`*.saga.json\` / \`*.saga.yaml\` / \`*.statemachine.*\` 自動以視覺化畫布開啟；點擊任意 JSON/YAML 檔案右上角分割圖示即可在右側同步檢視畫布，點擊節點還會即時定位並閃爍 VS Code 原始碼對應行號。
 - **多層 SubStateMachine 工作區掃描**：自動掃描工作區內的 Seata Saga 檔案，雙擊 \`SubStateMachine\` 節點即可直接鑽取檢視或於同目錄建立子狀態機檔案。
 - **Problems 面板即時驗證**：將 Seata Saga 語法與拓樸驗證結果直接回報至 VS Code「問題（Problems）」面板並標示行號波浪底線。
+- **自動拆分純邏輯與畫布座標（Split Layout Sidecar）**：預設將純 Apache Seata 狀態機定義（\`*.saga.yaml\` / \`*.saga.json\`）與畫布座標／Catch 錨點側車檔（\`*.saga.layout.yaml\` / \`*.saga.layout.json\`）分離儲存，開啟時自動配對組合，保持生產定義檔純淨無污染。
 - **自動跟隨 VS Code 主題與語系**：即時同步 Dark/Light 主題與繁中/英文介面，保留 YAML \`#\` 註解並支援原生 \`Ctrl+S\` / \`Ctrl+Z\` / Git Diff。
 
 ---
@@ -859,7 +860,8 @@ code --install-extension seata-saga-designer-1.0.0.vsix
   "seataSaga.designerUrl": "${designerUrl}",
   "seataSaga.defaultFormat": "${options.defaultFormat ?? 'yaml'}",
   "seataSaga.syncDiagnostics": true,
-  "seataSaga.autoScanSubMachines": true
+  "seataSaga.autoScanSubMachines": true,
+  "seataSaga.splitLayoutFile": true
 }
 \`\`\`
 `;

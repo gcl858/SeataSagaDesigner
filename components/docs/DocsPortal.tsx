@@ -378,7 +378,7 @@ export default function DocsPortal() {
 
             {/* Chapter Sections */}
             <div className="mt-10 space-y-12">
-              {activeChapter.sections.map((section) => (
+              {activeChapter.sections.map((section, secIdx) => (
                 <section
                   key={section.id}
                   id={section.id}
@@ -433,6 +433,7 @@ export default function DocsPortal() {
                               src={withBasePath(fig.src)}
                               alt={fig.alt}
                               fill
+                              priority={secIdx === 0 && fIdx === 0}
                               sizes="(max-width: 1024px) 100vw, 900px"
                               referrerPolicy="no-referrer"
                               className="object-cover object-top transition-transform duration-300 group-hover:scale-[1.01]"

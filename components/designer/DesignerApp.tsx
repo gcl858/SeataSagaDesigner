@@ -69,24 +69,45 @@ import { Locale, UI_COPY } from '@/lib/saga/i18n';
 import { AiLayoutStyle, formatAiLayoutDuration } from '@/lib/saga/aiLayout';
 import {
   locateSelectionInSource,
+  resolveSourceCursorToSelection,
+  SourceCursorResolution,
   SourceLocateTarget,
 } from '@/lib/saga/sourceLocator';
 import {
   createHostBridge,
   HostBridgeClient,
   HostDiagnosticItem,
+  parseInitialEmbedParams,
 } from '@/lib/saga/hostBridge';
 import TopHeader, { WorkspaceView } from './TopHeader';
 import WorkspaceToolbar, { readSelectedImportFiles } from './WorkspaceToolbar';
 import SubMachineBreadcrumb from './SubMachineBreadcrumb';
 import ElementPalette, { InteractionMode } from './ElementPalette';
-import SagaCanvas from './SagaCanvas';
+import SagaCanvas, { CanvasFocusRequest } from './SagaCanvas';
 import PropertiesPanel from './PropertiesPanel';
-import JsonEditorPanel, { SourceFormat } from './JsonEditorPanel';
+import JsonEditorPanel, {
+  SelectionSyncOrigin,
+  SourceFormat,
+} from './JsonEditorPanel';
 import SimulationPanel from './SimulationPanel';
 import ValidationDrawer from './ValidationDrawer';
 import VsCodeExtensionModal from './VsCodeExtensionModal';
 import AiLayoutModal from './AiLayoutModal';
+
+const DEFAULT_SPLIT_PANEL_WIDTH = 480;
+const MIN_SPLIT_PANEL_WIDTH = 340;
+const MAX_SPLIT_PANEL_WIDTH = 780;
+const SPLIT_WIDTH_STORAGE_KEY = 'seata_saga_split_panel_width';
+
+function clampSplitPanelWidth(width: number): number {
+  const viewportCap =
+    typeof window !== 'undefined'
+      ? Math.max(MIN_SPLIT_PANEL_WIDTH, Math.floor(window.innerWidth * 0.65))
+      : MAX_SPLIT_PANEL_WIDTH;
+  return Math.round(
+    Math.min(Math.min(MAX_SPLIT_PANEL_WIDTH, viewportCap), Math.max(MIN_SPLIT_PANEL_WIDTH, width))
+  );
+}
 
 function generateUniqueStateName(
   nodes: SagaNode[],
@@ -227,6 +248,15 @@ export default function DesignerApp() {
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
   const [selectionNonce, setSelectionNonce] = useState<number>(0);
+  const [selectionOrigin, setSelectionOrigin] =
+    useState<SelectionSyncOrigin>('canvas');
+  const [canvasFocusRequest, setCanvasFocusRequest] =
+    useState<CanvasFocusRequest | null>(null);
+  const [cursorSyncEnabled, setCursorSyncEnabled] = useState<boolean>(true);
+  const [splitPanelWidth, setSplitPanelWidth] = useState<number>(
+    DEFAULT_SPLIT_PANEL_WIDTH
+  );
+  const [isResizingSplit, setIsResizingSplit] = useState<boolean>(false);
   const [sourceFormat, setSourceFormat] = useState<SourceFormat>('json');
   const [fileMode, setFileMode] = useState<FileStorageMode>('split');
   const [paletteCollapsed, setPaletteCollapsed] = useState<boolean>(false);
@@ -250,6 +280,44 @@ export default function DesignerApp() {
   const hostBridgeRef = useRef<HostBridgeClient | null>(null);
   const lastHostPayloadRef = useRef<string | null>(null);
   const hasInitializedEmbeddedLayoutRef = useRef<boolean>(false);
+  const hostCursorContextRef = useRef<{
+    graph: SagaGraph;
+    logicText: string;
+    layoutText: string;
+    format: SourceFormat;
+    fileMode: FileStorageMode;
+    cursorSyncEnabled: boolean;
+  }>({
+    graph,
+    logicText: '',
+    layoutText: '',
+    format: 'json',
+    fileMode: 'split',
+    cursorSyncEnabled: true,
+  });
+
+  // Restore saved Split View width after hydration
+  useEffect(() => {
+    let cancelled = false;
+    const rafId = requestAnimationFrame(() => {
+      if (cancelled) return;
+      try {
+        const saved = window.localStorage.getItem(SPLIT_WIDTH_STORAGE_KEY);
+        if (saved) {
+          const parsed = Number(saved);
+          if (Number.isFinite(parsed) && parsed >= MIN_SPLIT_PANEL_WIDTH) {
+            setSplitPanelWidth(clampSplitPanelWidth(parsed));
+          }
+        }
+      } catch {
+        // Ignore storage errors in sandboxed iframes
+      }
+    });
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(rafId);
+    };
+  }, []);
 
   // Simulation state
   const [simInputText, setSimInputText] = useState<string>(() =>
@@ -271,9 +339,27 @@ export default function DesignerApp() {
 
   // Dual-runtime Host Bridge (VS Code Webview & Embedded Iframe)
   useEffect(() => {
+    let cancelled = false;
+    const initialEmbed = parseInitialEmbedParams();
+    if (initialEmbed.theme || initialEmbed.locale) {
+      queueMicrotask(() => {
+        if (cancelled) return;
+        if (initialEmbed.theme) {
+          setDarkMode(initialEmbed.theme === 'dark');
+        }
+        if (initialEmbed.locale) {
+          setLocale(initialEmbed.locale);
+        }
+      });
+    }
+
     const bridge = createHostBridge();
     hostBridgeRef.current = bridge;
-    if (!bridge.isEmbedded) return;
+    if (!bridge.isEmbedded) {
+      return () => {
+        cancelled = true;
+      };
+    }
 
     const unsubscribe = bridge.subscribe((msg) => {
       if (msg.type === 'host:themeChanged') {
@@ -282,6 +368,47 @@ export default function DesignerApp() {
       }
       if (msg.type === 'host:localeChanged') {
         setLocale(msg.locale);
+        return;
+      }
+      if (msg.type === 'host:cursorChanged') {
+        const ctx = hostCursorContextRef.current;
+        if (!ctx.cursorSyncEnabled) return;
+        const paneKind =
+          msg.fileKind === 'layout'
+            ? 'layout'
+            : ctx.fileMode === 'split'
+              ? 'logic'
+              : 'combined';
+        const text =
+          paneKind === 'layout' ? ctx.layoutText : ctx.logicText;
+        const resolved = resolveSourceCursorToSelection(
+          text,
+          ctx.format,
+          paneKind,
+          msg.line,
+          ctx.graph
+        );
+        if (!resolved || resolved.kind === 'unapplied') return;
+        setSelectionOrigin('host');
+        if (resolved.kind === 'node') {
+          setSelectedNodeId(resolved.nodeId);
+          setSelectedEdgeId(null);
+          setCanvasFocusRequest((prev) => ({
+            kind: 'node',
+            id: resolved.nodeId,
+            forceCenter: false,
+            nonce: (prev?.nonce ?? 0) + 1,
+          }));
+        } else {
+          setSelectedEdgeId(resolved.edgeId);
+          setSelectedNodeId(null);
+          setCanvasFocusRequest((prev) => ({
+            kind: 'edge',
+            id: resolved.edgeId,
+            forceCenter: false,
+            nonce: (prev?.nonce ?? 0) + 1,
+          }));
+        }
         return;
       }
       if (msg.type === 'host:loadDocument') {
@@ -400,6 +527,7 @@ export default function DesignerApp() {
 
     bridge.send({ type: 'designer:ready' });
     return () => {
+      cancelled = true;
       unsubscribe();
     };
   }, []);
@@ -1510,6 +1638,129 @@ export default function DesignerApp() {
   const activeLayoutSourceText =
     fileMode === 'split' ? activeSplitOutput.layoutText : '';
 
+  useEffect(() => {
+    hostCursorContextRef.current = {
+      graph,
+      logicText: activeLogicSourceText,
+      layoutText: activeLayoutSourceText,
+      format: sourceFormat,
+      fileMode,
+      cursorSyncEnabled,
+    };
+  }, [
+    graph,
+    activeLogicSourceText,
+    activeLayoutSourceText,
+    sourceFormat,
+    fileMode,
+    cursorSyncEnabled,
+  ]);
+
+  const handleSourceCursorResolve = useCallback(
+    (
+      resolution: SourceCursorResolution,
+      options: { forceCenter: boolean }
+    ) => {
+      if (resolution.kind === 'node') {
+        setSelectionOrigin('source');
+        setSelectedNodeId(resolution.nodeId);
+        setSelectedEdgeId(null);
+        setCanvasFocusRequest((prev) => ({
+          kind: 'node',
+          id: resolution.nodeId,
+          forceCenter: options.forceCenter,
+          nonce: (prev?.nonce ?? 0) + 1,
+        }));
+      } else if (resolution.kind === 'edge') {
+        setSelectionOrigin('source');
+        setSelectedEdgeId(resolution.edgeId);
+        setSelectedNodeId(null);
+        setCanvasFocusRequest((prev) => ({
+          kind: 'edge',
+          id: resolution.edgeId,
+          forceCenter: options.forceCenter,
+          nonce: (prev?.nonce ?? 0) + 1,
+        }));
+      }
+    },
+    []
+  );
+
+  const handleCenterTargetOnCanvas = useCallback(
+    (target: SourceLocateTarget) => {
+      setCanvasFocusRequest((prev) => ({
+        kind: target.kind,
+        id: target.kind === 'node' ? target.nodeId : target.edgeId,
+        forceCenter: true,
+        nonce: (prev?.nonce ?? 0) + 1,
+      }));
+    },
+    []
+  );
+
+  const handleJumpToNodeFromBreadcrumb = useCallback((nodeId: string) => {
+    setSelectionOrigin('validation');
+    setSelectedNodeId(nodeId);
+    setSelectedEdgeId(null);
+    setSelectionNonce((n) => n + 1);
+    setCanvasFocusRequest((prev) => ({
+      kind: 'node',
+      id: nodeId,
+      forceCenter: true,
+      nonce: (prev?.nonce ?? 0) + 1,
+    }));
+  }, []);
+
+  const handleStartSplitResize = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      e.preventDefault();
+      const startX = e.clientX;
+      const startWidth = splitPanelWidth;
+      let latestWidth = startWidth;
+      setIsResizingSplit(true);
+      document.body.style.cursor = 'col-resize';
+      document.body.style.userSelect = 'none';
+
+      const onPointerMove = (moveEv: PointerEvent) => {
+        const delta = startX - moveEv.clientX;
+        latestWidth = clampSplitPanelWidth(startWidth + delta);
+        setSplitPanelWidth(latestWidth);
+      };
+
+      const onPointerUp = () => {
+        setIsResizingSplit(false);
+        document.body.style.cursor = '';
+        document.body.style.userSelect = '';
+        window.removeEventListener('pointermove', onPointerMove);
+        window.removeEventListener('pointerup', onPointerUp);
+        window.removeEventListener('pointercancel', onPointerUp);
+        try {
+          window.localStorage.setItem(
+            SPLIT_WIDTH_STORAGE_KEY,
+            String(latestWidth)
+          );
+        } catch {
+          // Ignore storage errors
+        }
+      };
+
+      window.addEventListener('pointermove', onPointerMove);
+      window.addEventListener('pointerup', onPointerUp);
+      window.addEventListener('pointercancel', onPointerUp);
+    },
+    [splitPanelWidth]
+  );
+
+  const handleResetSplitWidth = useCallback(() => {
+    const next = clampSplitPanelWidth(DEFAULT_SPLIT_PANEL_WIDTH);
+    setSplitPanelWidth(next);
+    try {
+      window.localStorage.setItem(SPLIT_WIDTH_STORAGE_KEY, String(next));
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
+
   // Outbound VS Code Host sync: edited document / sub-machine + sidecar layout (debounced, loop-safe)
   useEffect(() => {
     if (!embeddedFile || !hostBridgeRef.current?.isEmbedded) return;
@@ -1622,7 +1873,8 @@ export default function DesignerApp() {
       !embeddedFile ||
       !hostBridgeRef.current?.isEmbedded ||
       !sourceLocateTarget ||
-      selectionNonce <= 0
+      selectionNonce <= 0 ||
+      (selectionOrigin !== 'canvas' && selectionOrigin !== 'validation')
     ) {
       return;
     }
@@ -1642,6 +1894,7 @@ export default function DesignerApp() {
     embeddedFile,
     sourceLocateTarget,
     selectionNonce,
+    selectionOrigin,
     activeLogicSourceText,
     sourceFormat,
   ]);
@@ -1915,6 +2168,7 @@ export default function DesignerApp() {
               availableMachineNames={availableMachineNames}
               selectedNodeId={selectedNodeId}
               selectedEdgeId={selectedEdgeId}
+              focusRequest={canvasFocusRequest}
               mode={mode}
               validationIssues={validationIssues}
               simulationResult={activeView === 'simulate' ? simResult : null}
@@ -1923,11 +2177,15 @@ export default function DesignerApp() {
               }
               locale={locale}
               onSelectNode={(id) => {
+                setSelectionOrigin('canvas');
+                setCanvasFocusRequest(null);
                 setSelectedNodeId(id);
                 setSelectedEdgeId(null);
                 if (id) setSelectionNonce((n) => n + 1);
               }}
               onSelectEdge={(id) => {
+                setSelectionOrigin('canvas');
+                setCanvasFocusRequest(null);
                 setSelectedEdgeId(id);
                 setSelectedNodeId(null);
                 if (id) setSelectionNonce((n) => n + 1);
@@ -1947,12 +2205,28 @@ export default function DesignerApp() {
                 issues={validationIssues}
                 locale={locale}
                 onFocusNode={(nodeId) => {
+                  setSelectionOrigin('validation');
                   setSelectedNodeId(nodeId);
                   setSelectedEdgeId(null);
+                  setSelectionNonce((n) => n + 1);
+                  setCanvasFocusRequest((prev) => ({
+                    kind: 'node',
+                    id: nodeId,
+                    forceCenter: true,
+                    nonce: (prev?.nonce ?? 0) + 1,
+                  }));
                 }}
                 onFocusEdge={(edgeId) => {
+                  setSelectionOrigin('validation');
                   setSelectedEdgeId(edgeId);
                   setSelectedNodeId(null);
+                  setSelectionNonce((n) => n + 1);
+                  setCanvasFocusRequest((prev) => ({
+                    kind: 'edge',
+                    id: edgeId,
+                    forceCenter: true,
+                    nonce: (prev?.nonce ?? 0) + 1,
+                  }));
                 }}
                 onClose={() => setValidationOpen(false)}
               />
@@ -1960,9 +2234,48 @@ export default function DesignerApp() {
           </div>
         )}
 
-        {/* Right Panel per active view (collapsible via left-edge handle) */}
+        {/* Right Panel per active view (collapsible via left-edge handle + resizable in Split View) */}
         {activeView !== 'json' && (
           <div className="relative flex shrink-0 h-full z-20">
+            {activeView === 'split' && !rightPanelCollapsed && (
+              <div
+                role="separator"
+                aria-orientation="vertical"
+                aria-label={UI_COPY[locale].resizeSplitDivider}
+                aria-valuemin={MIN_SPLIT_PANEL_WIDTH}
+                aria-valuemax={MAX_SPLIT_PANEL_WIDTH}
+                aria-valuenow={splitPanelWidth}
+                tabIndex={0}
+                data-testid="split-pane-resizer"
+                title={UI_COPY[locale].resizeSplitDivider}
+                onPointerDown={handleStartSplitResize}
+                onDoubleClick={handleResetSplitWidth}
+                onKeyDown={(e) => {
+                  if (e.key === 'ArrowLeft') {
+                    e.preventDefault();
+                    setSplitPanelWidth((w) => clampSplitPanelWidth(w + 24));
+                  } else if (e.key === 'ArrowRight') {
+                    e.preventDefault();
+                    setSplitPanelWidth((w) => clampSplitPanelWidth(w - 24));
+                  } else if (e.key === 'Home') {
+                    e.preventDefault();
+                    handleResetSplitWidth();
+                  }
+                }}
+                className={`absolute inset-y-0 -left-1.5 w-3 z-20 cursor-col-resize group flex items-center justify-center focus-visible:outline-none ${
+                  isResizingSplit ? 'bg-blue-500/15' : ''
+                }`}
+              >
+                <div
+                  className={`w-0.5 h-full transition-colors ${
+                    isResizingSplit
+                      ? 'bg-blue-600 dark:bg-blue-400'
+                      : 'bg-transparent group-hover:bg-blue-500/70 group-focus-visible:bg-blue-600'
+                  }`}
+                />
+              </div>
+            )}
+
             <button
               type="button"
               onClick={() => setRightPanelCollapsed((prev) => !prev)}
@@ -1990,13 +2303,22 @@ export default function DesignerApp() {
             <div
               id="saga-right-panel"
               aria-hidden={rightPanelCollapsed}
-              className={`h-full overflow-hidden flex transition-[width] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+              style={
+                !rightPanelCollapsed && activeView === 'split'
+                  ? { width: splitPanelWidth }
+                  : undefined
+              }
+              className={`h-full overflow-hidden flex ${
+                isResizingSplit
+                  ? ''
+                  : 'transition-[width] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)]'
+              } ${
                 rightPanelCollapsed
                   ? 'w-0 pointer-events-none'
                   : activeView === 'canvas'
                     ? 'w-80'
                     : activeView === 'split'
-                      ? 'w-[460px]'
+                      ? ''
                       : 'w-96'
               }`}
             >
@@ -2021,7 +2343,7 @@ export default function DesignerApp() {
               )}
 
               {activeView === 'split' && (
-                <div className="w-[460px] shrink-0 h-full">
+                <div className="w-full min-w-0 h-full">
                   <JsonEditorPanel
                     format={sourceFormat}
                     onChangeFormat={setSourceFormat}
@@ -2032,6 +2354,7 @@ export default function DesignerApp() {
                     combinedText={activeCombinedText}
                     logicFileName={activeSplitOutput.logicFileName}
                     layoutFileName={activeSplitOutput.layoutFileName}
+                    graph={graph}
                     onApplyLogicSource={handleApplyLogicSource}
                     onApplyLayoutSource={handleApplyLayoutSource}
                     onApplyCombinedSource={handleApplyCombinedSource}
@@ -2044,6 +2367,15 @@ export default function DesignerApp() {
                     displayLayout="tabbed"
                     locateTarget={sourceLocateTarget}
                     locateNonce={selectionNonce}
+                    selectionOrigin={selectionOrigin}
+                    cursorSyncEnabled={cursorSyncEnabled}
+                    onToggleCursorSync={() =>
+                      setCursorSyncEnabled((prev) => !prev)
+                    }
+                    onCursorResolve={handleSourceCursorResolve}
+                    onCenterTarget={handleCenterTargetOnCanvas}
+                    onJumpToNode={handleJumpToNodeFromBreadcrumb}
+                    onOpenSubStateMachine={handleOpenSubStateMachine}
                     locale={locale}
                   />
                 </div>

@@ -1,31 +1,43 @@
 'use client';
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertCircle,
+  ArrowLeft,
+  ArrowRight,
   Check,
   Copy,
+  Crosshair,
   Download,
   FileCode2,
   FolderArchive,
+  FolderOpen,
   LayoutTemplate,
+  Link2,
   RefreshCw,
   Sparkles,
+  Unlink2,
 } from 'lucide-react';
 import { Locale, UI_COPY } from '@/lib/saga/i18n';
-import { FileStorageMode } from '@/lib/saga/types';
+import { FileStorageMode, SagaGraph } from '@/lib/saga/types';
 import { formatSeataYaml } from '@/lib/saga/yaml';
 import { formatLayoutSidecarYaml } from '@/lib/saga/layoutSidecar';
 import {
+  getLineNumberAtOffset,
   locateSelectionInLayoutSource,
   locateSelectionInSource,
+  resolveSourceCursorToSelection,
+  SourceCursorResolution,
   SourceLocateTarget,
 } from '@/lib/saga/sourceLocator';
 
 export type SourceFormat = 'json' | 'yaml';
 export type SplitEditorTab = 'logic' | 'layout';
+export type SelectionSyncOrigin = 'canvas' | 'source' | 'validation' | 'host';
 
 const LINE_HEIGHT_PX = 22;
 const EDITOR_PAD_TOP_PX = 16;
+const KEYBOARD_SYNC_DEBOUNCE_MS = 120;
 
 interface CodePaneProps {
   paneKind: 'logic' | 'layout' | 'combined';
@@ -33,12 +45,36 @@ interface CodePaneProps {
   fileName: string;
   label: string;
   sourceText: string;
+  graph?: Pick<SagaGraph, 'nodes' | 'edges'>;
   onApply: (raw: string, format: SourceFormat) => { ok: boolean; error?: string };
   onDownload: () => void;
   locateTarget?: SourceLocateTarget | null;
   locateNonce?: number;
+  selectionOrigin?: SelectionSyncOrigin;
+  cursorSyncEnabled?: boolean;
+  onCursorResolve?: (
+    resolution: SourceCursorResolution,
+    options: { forceCenter: boolean }
+  ) => void;
+  onCenterTarget?: (target: SourceLocateTarget) => void;
+  onJumpToNode?: (nodeId: string) => void;
+  onOpenSubStateMachine?: (nodeId: string) => void;
   locale: Locale;
   showPaneHeader?: boolean;
+}
+
+function getTargetKey(target: SourceLocateTarget | null): string | null {
+  if (!target) return null;
+  return target.kind === 'node'
+    ? `node:${target.nodeId}`
+    : `edge:${target.edgeId}`;
+}
+
+function getResolutionKey(res: SourceCursorResolution | null): string | null {
+  if (!res) return null;
+  if (res.kind === 'node') return `node:${res.nodeId}`;
+  if (res.kind === 'edge') return `edge:${res.edgeId}`;
+  return `unapplied:${res.stateName}`;
 }
 
 function CodePane({
@@ -47,41 +83,94 @@ function CodePane({
   fileName,
   label,
   sourceText,
+  graph,
   onApply,
   onDownload,
   locateTarget = null,
   locateNonce = 0,
+  selectionOrigin = 'canvas',
+  cursorSyncEnabled = true,
+  onCursorResolve,
+  onCenterTarget,
+  onJumpToNode,
+  onOpenSubStateMachine,
   locale,
   showPaneHeader = true,
 }: CodePaneProps) {
   const t = UI_COPY[locale];
   const baseKey = `${paneKind}::${format}::${sourceText}`;
+  const cursorBaseKey = `${baseKey}::${locateNonce}`;
 
   const [editState, setEditState] = useState<{
     baseKey: string;
     value: string;
     error: string | null;
   } | null>(null);
+  const [cursorState, setCursorState] = useState<{
+    cursorBaseKey: string;
+    lineNumber: number;
+    resolution: SourceCursorResolution | null;
+  } | null>(null);
   const [copied, setCopied] = useState(false);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const gutterInnerRef = useRef<HTMLDivElement>(null);
   const highlightInnerRef = useRef<HTMLDivElement>(null);
+  const debounceTimerRef = useRef<number | null>(null);
+  const lastEmittedKeyRef = useRef<string | null>(null);
 
   const isActiveEdit = editState !== null && editState.baseKey === baseKey;
   const draft = isActiveEdit ? editState.value : sourceText;
   const dirty = isActiveEdit && editState.value !== sourceText;
   const error = isActiveEdit ? editState.error : null;
 
+  const activeCursor =
+    cursorState !== null && cursorState.cursorBaseKey === cursorBaseKey
+      ? cursorState
+      : null;
+
   const lineCount = useMemo(() => draft.split('\n').length, [draft]);
 
+  // Keep dedup ref aligned when canvas/validation/host changes selection
+  useEffect(() => {
+    if (selectionOrigin !== 'source') {
+      lastEmittedKeyRef.current = getTargetKey(locateTarget);
+    }
+  }, [locateTarget, selectionOrigin]);
+
+  // Clear pending debounce timer on unmount or when cursor sync is paused
+  useEffect(() => {
+    if (!cursorSyncEnabled && debounceTimerRef.current !== null) {
+      window.clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+    return () => {
+      if (debounceTimerRef.current !== null) {
+        window.clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
+      }
+    };
+  }, [cursorSyncEnabled]);
+
   const highlightedRange = useMemo(() => {
+    // When cursor is on an unapplied draft state, highlight that draft block
+    if (activeCursor?.resolution && activeCursor.resolution.kind === 'unapplied') {
+      return activeCursor.resolution.range;
+    }
+    if (
+      selectionOrigin === 'source' &&
+      activeCursor?.resolution &&
+      (activeCursor.resolution.kind === 'node' ||
+        activeCursor.resolution.kind === 'edge')
+    ) {
+      return activeCursor.resolution.range;
+    }
     if (!locateTarget) return null;
     if (paneKind === 'layout') {
       return locateSelectionInLayoutSource(draft, format, locateTarget);
     }
     return locateSelectionInSource(draft, format, locateTarget);
-  }, [draft, format, locateTarget, paneKind]);
+  }, [draft, format, locateTarget, paneKind, activeCursor, selectionOrigin]);
 
   const syncScrollOverlays = (scrollTop: number) => {
     if (gutterInnerRef.current) {
@@ -92,9 +181,11 @@ function CodePane({
     }
   };
 
+  // Auto-scroll ONLY when selection came from canvas or validation (never fight user's cursor in source!)
   const startLine = highlightedRange?.startLine ?? null;
   const endLine = highlightedRange?.endLine ?? null;
   useEffect(() => {
+    if (selectionOrigin === 'source' || locateNonce <= 0) return;
     const el = textareaRef.current;
     if (!el || startLine === null || endLine === null) return;
 
@@ -138,7 +229,73 @@ function CodePane({
 
     rafId = requestAnimationFrame(step);
     return () => cancelAnimationFrame(rafId);
-  }, [startLine, endLine, locateNonce, format, paneKind]);
+  }, [startLine, endLine, locateNonce, format, paneKind, selectionOrigin]);
+
+  const emitCursorAtLine = useCallback(
+    (
+      textValue: string,
+      lineNumber: number,
+      options: { forceCenter: boolean }
+    ) => {
+      if (!graph) return;
+      const resolution = resolveSourceCursorToSelection(
+        textValue,
+        format,
+        paneKind,
+        lineNumber,
+        graph
+      );
+
+      setCursorState({
+        cursorBaseKey,
+        lineNumber,
+        resolution,
+      });
+
+      if (!onCursorResolve) return;
+      // Clicking the gutter is an explicit manual locate action, so it always syncs;
+      // textarea cursor clicks/keys respect the cursorSyncEnabled toggle.
+      if (!options.forceCenter && !cursorSyncEnabled) return;
+
+      if (
+        resolution &&
+        (resolution.kind === 'node' || resolution.kind === 'edge')
+      ) {
+        const key = getResolutionKey(resolution);
+        if (options.forceCenter || key !== lastEmittedKeyRef.current) {
+          lastEmittedKeyRef.current = key;
+          onCursorResolve(resolution, options);
+        }
+      }
+    },
+    [graph, format, paneKind, cursorBaseKey, onCursorResolve, cursorSyncEnabled]
+  );
+
+  const scheduleCursorSync = useCallback(
+    (
+      textValue: string,
+      selectionOffset: number,
+      immediate: boolean
+    ) => {
+      if (!graph) return;
+      if (debounceTimerRef.current !== null) {
+        window.clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
+      }
+
+      const lineNumber = getLineNumberAtOffset(textValue, selectionOffset);
+      if (immediate) {
+        emitCursorAtLine(textValue, lineNumber, { forceCenter: false });
+        return;
+      }
+
+      debounceTimerRef.current = window.setTimeout(() => {
+        debounceTimerRef.current = null;
+        emitCursorAtLine(textValue, lineNumber, { forceCenter: false });
+      }, KEYBOARD_SYNC_DEBOUNCE_MS);
+    },
+    [graph, emitCursorAtLine]
+  );
 
   const handleApply = () => {
     const res = onApply(draft, format);
@@ -200,6 +357,19 @@ function CodePane({
       LINE_HEIGHT_PX
     : 0;
 
+  const isUnappliedCursor = activeCursor?.resolution?.kind === 'unapplied';
+
+  const activeNodeMeta = useMemo(() => {
+    if (!graph || !locateTarget || locateTarget.kind !== 'node') return null;
+    return graph.nodes.find((n) => n.id === locateTarget.nodeId) ?? null;
+  }, [graph, locateTarget]);
+
+  const interactiveSyncSupported = Boolean(graph && onCursorResolve);
+  const showLocateBar =
+    Boolean(highlightedRange) ||
+    isUnappliedCursor ||
+    (interactiveSyncSupported && activeCursor !== null);
+
   return (
     <div
       data-testid={`source-pane-${paneKind}`}
@@ -208,6 +378,7 @@ function CodePane({
           ? `${highlightedRange.startLine}-${highlightedRange.endLine}`
           : ''
       }
+      data-sync-origin={selectionOrigin}
       className="flex flex-col h-full min-h-0 min-w-0 bg-white dark:bg-slate-900"
     >
       {showPaneHeader && (
@@ -248,7 +419,7 @@ function CodePane({
               onClick={handleFormat}
               aria-label={`${t.formatSource} ${fileName}`}
               title={t.formatSource}
-              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-800 rounded transition-colors cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-800 rounded transition-colors cursor-pointer whitespace-nowrap shrink-0"
             >
               <Sparkles className="w-3 h-3" />
               <span>{t.formatSource}</span>
@@ -259,7 +430,7 @@ function CodePane({
               onClick={handleCopy}
               aria-label={`${t.copySource} ${fileName}`}
               title={t.copySource}
-              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-800 rounded transition-colors cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-800 rounded transition-colors cursor-pointer whitespace-nowrap shrink-0"
             >
               {copied ? (
                 <Check className="w-3 h-3 text-emerald-600" />
@@ -274,7 +445,7 @@ function CodePane({
               onClick={onDownload}
               aria-label={`${t.downloadCurrentFile} ${fileName}`}
               title={`${t.downloadCurrentFile} (${fileName})`}
-              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-800 rounded transition-colors cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-200/70 dark:hover:bg-slate-800 rounded transition-colors cursor-pointer whitespace-nowrap shrink-0"
             >
               <Download className="w-3 h-3" />
               <span>{t.downloadCurrentFile}</span>
@@ -285,7 +456,7 @@ function CodePane({
               data-testid={`btn-apply-${paneKind}`}
               onClick={handleApply}
               disabled={!dirty}
-              className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-white bg-blue-700 hover:bg-blue-800 disabled:opacity-45 disabled:cursor-not-allowed rounded transition-colors cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-white bg-blue-700 hover:bg-blue-800 disabled:opacity-45 disabled:cursor-not-allowed rounded transition-colors cursor-pointer whitespace-nowrap shrink-0"
             >
               <RefreshCw className="w-3 h-3" />
               <span>{t.applySource}</span>
@@ -294,18 +465,163 @@ function CodePane({
         </div>
       )}
 
-      {highlightedRange && (
+      {/* Interactive Breadcrumb & Quick-Jump Bar */}
+      {showLocateBar && (
         <div
           data-testid={`pane-locate-bar-${paneKind}`}
-          className="px-3.5 py-1 border-b border-slate-200 dark:border-slate-800 bg-blue-50/60 dark:bg-blue-950/30 flex items-center justify-between text-[11px] font-mono text-blue-700 dark:text-blue-300 shrink-0"
+          className={`h-8 px-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 text-[11px] shrink-0 overflow-hidden ${
+            isUnappliedCursor
+              ? 'bg-amber-50/70 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300'
+              : 'bg-blue-50/55 dark:bg-blue-950/30 text-blue-700 dark:text-blue-300'
+          }`}
         >
-          <span className="truncate">{highlightedRange.label}</span>
-          <span className="tabular-nums shrink-0 ml-2 text-blue-600/80 dark:text-blue-400/80">
-            L{highlightedRange.startLine}
-            {highlightedRange.endLine > highlightedRange.startLine
-              ? `–${highlightedRange.endLine}`
-              : ''}
-          </span>
+          {isUnappliedCursor && activeCursor?.resolution?.kind === 'unapplied' ? (
+            <>
+              <div className="flex items-center gap-1.5 min-w-0 truncate">
+                <AlertCircle className="w-3.5 h-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+                <span className="font-mono font-semibold truncate">
+                  {activeCursor.resolution.stateName}
+                </span>
+                <span aria-hidden="true" className="opacity-50 shrink-0">
+                  ·
+                </span>
+                <span className="truncate">{t.unappliedStateHint}</span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <span className="font-mono tabular-nums opacity-80 whitespace-nowrap">
+                  L{activeCursor.resolution.range.startLine}
+                  {activeCursor.resolution.range.endLine >
+                  activeCursor.resolution.range.startLine
+                    ? `–${activeCursor.resolution.range.endLine}`
+                    : ''}
+                </span>
+                {dirty && (
+                  <button
+                    type="button"
+                    data-testid={`btn-quick-apply-${paneKind}`}
+                    onClick={handleApply}
+                    className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] font-semibold text-amber-900 dark:text-amber-100 bg-amber-200/80 dark:bg-amber-900/70 hover:bg-amber-300/80 dark:hover:bg-amber-800 rounded transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    {t.applyNow}
+                  </button>
+                )}
+              </div>
+            </>
+          ) : locateTarget && highlightedRange ? (
+            <>
+              <div className="flex items-center gap-1.5 min-w-0 flex-1 overflow-hidden">
+                <span
+                  title={
+                    selectionOrigin === 'source'
+                      ? t.syncedFromCode
+                      : t.syncedFromCanvas
+                  }
+                  className="inline-flex items-center shrink-0 opacity-75"
+                >
+                  {selectionOrigin === 'source' ? (
+                    <ArrowLeft className="w-3 h-3" />
+                  ) : (
+                    <ArrowRight className="w-3 h-3" />
+                  )}
+                </span>
+
+                {locateTarget.kind === 'edge' ? (
+                  <div className="flex items-center gap-1 min-w-0 truncate font-mono">
+                    <button
+                      type="button"
+                      data-testid={`breadcrumb-edge-source-${paneKind}`}
+                      onClick={() => onJumpToNode?.(locateTarget.source)}
+                      title={`${t.jumpToState}: ${locateTarget.source}`}
+                      className="font-semibold hover:underline truncate max-w-[130px] cursor-pointer focus-visible:outline-none focus-visible:underline"
+                    >
+                      {locateTarget.source}
+                    </button>
+                    <span aria-hidden="true" className="opacity-60 shrink-0">
+                      →
+                    </span>
+                    <button
+                      type="button"
+                      data-testid={`breadcrumb-edge-target-${paneKind}`}
+                      onClick={() => onJumpToNode?.(locateTarget.target)}
+                      title={`${t.jumpToState}: ${locateTarget.target}`}
+                      className="font-semibold hover:underline truncate max-w-[130px] cursor-pointer focus-visible:outline-none focus-visible:underline"
+                    >
+                      {locateTarget.target}
+                    </button>
+                    <span aria-hidden="true" className="opacity-50 shrink-0 font-sans">
+                      ·
+                    </span>
+                    <span className="font-sans text-blue-600/85 dark:text-blue-400/85 whitespace-nowrap shrink-0">
+                      {locateTarget.edgeType}
+                    </span>
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-1.5 min-w-0 truncate">
+                    <span className="font-mono font-semibold truncate">
+                      {locateTarget.nodeName}
+                    </span>
+                    {activeNodeMeta && (
+                      <>
+                        <span aria-hidden="true" className="opacity-50 shrink-0">
+                          ·
+                        </span>
+                        <span className="text-blue-600/85 dark:text-blue-400/85 whitespace-nowrap shrink-0">
+                          {activeNodeMeta.isForCompensation
+                            ? 'Compensate'
+                            : activeNodeMeta.type}
+                        </span>
+                      </>
+                    )}
+                    {activeNodeMeta?.type === 'SubStateMachine' &&
+                      onOpenSubStateMachine && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenSubStateMachine(activeNodeMeta.id)}
+                          title={t.openSubMachine}
+                          aria-label={`${t.openSubMachine} ${activeNodeMeta.name}`}
+                          className="inline-flex items-center gap-1 ml-1 px-1.5 py-0.5 text-[10.5px] font-medium text-sky-700 dark:text-sky-300 hover:bg-sky-100/80 dark:hover:bg-sky-900/50 rounded transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                        >
+                          <FolderOpen className="w-3 h-3" />
+                          <span className="hidden sm:inline">{t.openSubMachine}</span>
+                        </button>
+                      )}
+                  </div>
+                )}
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                <span className="font-mono tabular-nums text-blue-600/80 dark:text-blue-400/80 whitespace-nowrap">
+                  L{highlightedRange.startLine}
+                  {highlightedRange.endLine > highlightedRange.startLine
+                    ? `–${highlightedRange.endLine}`
+                    : ''}
+                </span>
+                {onCenterTarget && (
+                  <button
+                    type="button"
+                    data-testid={`btn-center-canvas-${paneKind}`}
+                    onClick={() => onCenterTarget(locateTarget)}
+                    aria-label={t.centerOnCanvas}
+                    title={t.centerOnCanvas}
+                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-blue-700 dark:text-blue-300 hover:bg-blue-100/80 dark:hover:bg-blue-900/60 transition-colors cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-blue-600"
+                  >
+                    <Crosshair className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
+            </>
+          ) : (
+            <>
+              <span className="text-slate-500 dark:text-slate-400 truncate">
+                {t.cursorInHeader}
+              </span>
+              {activeCursor && (
+                <span className="font-mono tabular-nums text-slate-400 dark:text-slate-500 shrink-0">
+                  L{activeCursor.lineNumber}
+                </span>
+              )}
+            </>
+          )}
         </div>
       )}
 
@@ -319,9 +635,9 @@ function CodePane({
       )}
 
       <div className="flex-1 min-h-0 flex relative overflow-hidden bg-slate-50/40 dark:bg-slate-950">
-        {/* Synchronized Line-Number Gutter */}
+        {/* Synchronized Interactive Line-Number Gutter */}
         <div
-          aria-hidden="true"
+          aria-label={interactiveSyncSupported ? t.clickGutterToCenter : undefined}
           className="w-11 shrink-0 overflow-hidden select-none border-r border-slate-200/80 dark:border-slate-800/80 bg-slate-100/60 dark:bg-slate-900/60 text-right font-mono text-[11px] tabular-nums"
         >
           <div
@@ -337,27 +653,56 @@ function CodePane({
                 highlightedRange !== null &&
                 lineNum >= highlightedRange.startLine &&
                 lineNum <= highlightedRange.endLine;
+
+              if (!interactiveSyncSupported) {
+                return (
+                  <div
+                    key={lineNum}
+                    style={{
+                      height: LINE_HEIGHT_PX,
+                      lineHeight: `${LINE_HEIGHT_PX}px`,
+                    }}
+                    className={`pr-2.5 ${
+                      isHighlighted
+                        ? 'text-blue-700 dark:text-blue-400 font-semibold bg-blue-500/10'
+                        : 'text-slate-400 dark:text-slate-500'
+                    }`}
+                  >
+                    {lineNum}
+                  </div>
+                );
+              }
+
               return (
-                <div
+                <button
                   key={lineNum}
+                  type="button"
+                  tabIndex={-1}
+                  data-testid={`gutter-line-${paneKind}-${lineNum}`}
+                  title={t.clickGutterToCenter}
+                  onClick={() =>
+                    emitCursorAtLine(draft, lineNum, { forceCenter: true })
+                  }
                   style={{
                     height: LINE_HEIGHT_PX,
                     lineHeight: `${LINE_HEIGHT_PX}px`,
                   }}
-                  className={`pr-2.5 ${
+                  className={`block w-full text-right pr-2.5 cursor-pointer transition-colors hover:bg-blue-500/15 hover:text-blue-700 dark:hover:text-blue-300 ${
                     isHighlighted
-                      ? 'text-blue-700 dark:text-blue-400 font-semibold bg-blue-500/10'
+                      ? isUnappliedCursor
+                        ? 'text-amber-700 dark:text-amber-400 font-semibold bg-amber-500/10'
+                        : 'text-blue-700 dark:text-blue-400 font-semibold bg-blue-500/10'
                       : 'text-slate-400 dark:text-slate-500'
                   }`}
                 >
                   {lineNum}
-                </div>
+                </button>
               );
             })}
           </div>
         </div>
 
-        {/* Code Area: Synchronized Flash Backdrop + Editable Textarea */}
+        {/* Code Area: Synchronized Flash/Active Backdrop + Editable Textarea */}
         <div className="flex-1 min-w-0 relative overflow-hidden">
           <div
             aria-hidden="true"
@@ -366,13 +711,23 @@ function CodePane({
             <div ref={highlightInnerRef} className="relative w-full">
               {highlightedRange && (
                 <div
-                  key={`${paneKind}-${locateNonce}-${format}-${highlightedRange.startLine}-${highlightedRange.endLine}`}
+                  key={
+                    selectionOrigin === 'source'
+                      ? `${paneKind}-source-sync`
+                      : `${paneKind}-${locateNonce}-${format}-${highlightedRange.startLine}-${highlightedRange.endLine}`
+                  }
                   data-testid="source-highlight-block"
                   style={{
                     top: highlightTopPx,
                     height: highlightHeightPx,
                   }}
-                  className="absolute left-0 right-0 saga-code-flash"
+                  className={`absolute left-0 right-0 ${
+                    isUnappliedCursor
+                      ? 'bg-amber-500/10'
+                      : selectionOrigin === 'source'
+                        ? 'saga-code-active-sync'
+                        : 'saga-code-flash'
+                  }`}
                 />
               )}
             </div>
@@ -386,12 +741,40 @@ function CodePane({
             wrap="off"
             value={draft}
             onScroll={(e) => syncScrollOverlays(e.currentTarget.scrollTop)}
+            onClick={(e) => {
+              scheduleCursorSync(
+                e.currentTarget.value,
+                e.currentTarget.selectionStart ?? 0,
+                true
+              );
+            }}
+            onKeyUp={(e) => {
+              if (
+                e.key === 'ArrowUp' ||
+                e.key === 'ArrowDown' ||
+                e.key === 'ArrowLeft' ||
+                e.key === 'ArrowRight' ||
+                e.key === 'Home' ||
+                e.key === 'End' ||
+                e.key === 'PageUp' ||
+                e.key === 'PageDown'
+              ) {
+                scheduleCursorSync(
+                  e.currentTarget.value,
+                  e.currentTarget.selectionStart ?? 0,
+                  false
+                );
+              }
+            }}
             onChange={(e) => {
+              const nextVal = e.target.value;
+              const nextOffset = e.target.selectionStart ?? 0;
               setEditState({
                 baseKey,
-                value: e.target.value,
+                value: nextVal,
                 error: null,
               });
+              scheduleCursorSync(nextVal, nextOffset, false);
             }}
             style={{
               lineHeight: `${LINE_HEIGHT_PX}px`,
@@ -416,6 +799,7 @@ interface JsonEditorPanelProps {
   combinedText: string;
   logicFileName: string;
   layoutFileName: string;
+  graph?: Pick<SagaGraph, 'nodes' | 'edges'>;
   onApplyLogicSource: (
     raw: string,
     format: SourceFormat
@@ -435,6 +819,16 @@ interface JsonEditorPanelProps {
   displayLayout?: 'tabbed' | 'side-by-side';
   locateTarget?: SourceLocateTarget | null;
   locateNonce?: number;
+  selectionOrigin?: SelectionSyncOrigin;
+  cursorSyncEnabled?: boolean;
+  onToggleCursorSync?: () => void;
+  onCursorResolve?: (
+    resolution: SourceCursorResolution,
+    options: { forceCenter: boolean }
+  ) => void;
+  onCenterTarget?: (target: SourceLocateTarget) => void;
+  onJumpToNode?: (nodeId: string) => void;
+  onOpenSubStateMachine?: (nodeId: string) => void;
   locale: Locale;
 }
 
@@ -448,6 +842,7 @@ export default function JsonEditorPanel({
   combinedText,
   logicFileName,
   layoutFileName,
+  graph,
   onApplyLogicSource,
   onApplyLayoutSource,
   onApplyCombinedSource,
@@ -458,10 +853,30 @@ export default function JsonEditorPanel({
   displayLayout = 'tabbed',
   locateTarget = null,
   locateNonce = 0,
+  selectionOrigin = 'canvas',
+  cursorSyncEnabled = true,
+  onToggleCursorSync,
+  onCursorResolve,
+  onCenterTarget,
+  onJumpToNode,
+  onOpenSubStateMachine,
   locale,
 }: JsonEditorPanelProps) {
   const t = UI_COPY[locale];
   const [activeSplitTab, setActiveSplitTab] = useState<SplitEditorTab>('logic');
+
+  const sharedSyncProps = {
+    graph,
+    locateTarget,
+    locateNonce,
+    selectionOrigin,
+    cursorSyncEnabled,
+    onCursorResolve,
+    onCenterTarget,
+    onJumpToNode,
+    onOpenSubStateMachine,
+    locale,
+  };
 
   return (
     <section
@@ -469,9 +884,9 @@ export default function JsonEditorPanel({
       data-testid="source-editor-panel"
       className="flex flex-col h-full bg-white dark:bg-slate-900 border-l border-slate-200 dark:border-slate-800 min-w-0"
     >
-      {/* Top Bar: Format (JSON/YAML) + File Architecture Mode (Split / Combined) + Quick Bundle Export */}
+      {/* Top Bar: Format (JSON/YAML) + File Architecture Mode + Cursor Sync Toggle + Quick Bundle Export */}
       <div className="px-3.5 py-2 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 bg-slate-50/80 dark:bg-slate-900 shrink-0">
-        <div className="flex items-center gap-2.5 flex-wrap">
+        <div className="flex items-center gap-2 flex-wrap">
           {/* JSON / YAML Segmented Control */}
           <div
             role="group"
@@ -483,7 +898,7 @@ export default function JsonEditorPanel({
               data-testid="btn-format-json"
               onClick={() => onChangeFormat('json')}
               aria-pressed={format === 'json'}
-              className={`px-2.5 py-1 text-xs font-mono font-semibold rounded transition-colors cursor-pointer whitespace-nowrap ${
+              className={`px-2.5 py-1 text-xs font-mono font-semibold rounded transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                 format === 'json'
                   ? 'bg-white dark:bg-slate-950 text-blue-700 dark:text-blue-400 shadow-2xs'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
@@ -496,7 +911,7 @@ export default function JsonEditorPanel({
               data-testid="btn-format-yaml"
               onClick={() => onChangeFormat('yaml')}
               aria-pressed={format === 'yaml'}
-              className={`px-2.5 py-1 text-xs font-mono font-semibold rounded transition-colors cursor-pointer whitespace-nowrap ${
+              className={`px-2.5 py-1 text-xs font-mono font-semibold rounded transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                 format === 'yaml'
                   ? 'bg-white dark:bg-slate-950 text-blue-700 dark:text-blue-400 shadow-2xs'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
@@ -517,7 +932,7 @@ export default function JsonEditorPanel({
               data-testid="btn-filemode-split"
               onClick={() => onChangeFileMode('split')}
               aria-pressed={fileMode === 'split'}
-              className={`px-2.5 py-1 text-xs font-medium rounded transition-colors cursor-pointer whitespace-nowrap ${
+              className={`px-2.5 py-1 text-xs font-medium rounded transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                 fileMode === 'split'
                   ? 'bg-white dark:bg-slate-950 text-blue-700 dark:text-blue-400 shadow-2xs'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
@@ -530,7 +945,7 @@ export default function JsonEditorPanel({
               data-testid="btn-filemode-combined"
               onClick={() => onChangeFileMode('combined')}
               aria-pressed={fileMode === 'combined'}
-              className={`px-2.5 py-1 text-xs font-medium rounded transition-colors cursor-pointer whitespace-nowrap ${
+              className={`px-2.5 py-1 text-xs font-medium rounded transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                 fileMode === 'combined'
                   ? 'bg-white dark:bg-slate-950 text-blue-700 dark:text-blue-400 shadow-2xs'
                   : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
@@ -542,12 +957,36 @@ export default function JsonEditorPanel({
         </div>
 
         <div className="flex items-center gap-1.5">
+          {onToggleCursorSync && (
+            <button
+              type="button"
+              data-testid="btn-toggle-cursor-sync"
+              aria-pressed={cursorSyncEnabled}
+              title={
+                cursorSyncEnabled ? t.cursorSyncOnTitle : t.cursorSyncOffTitle
+              }
+              onClick={onToggleCursorSync}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                cursorSyncEnabled
+                  ? 'text-blue-700 dark:text-blue-300 bg-blue-50/85 dark:bg-blue-950/55 border-blue-200 dark:border-blue-800/80 hover:bg-blue-100/80 dark:hover:bg-blue-900/60'
+                  : 'text-slate-600 dark:text-slate-400 bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 hover:text-slate-900 dark:hover:text-slate-100'
+              }`}
+            >
+              {cursorSyncEnabled ? (
+                <Link2 className="w-3.5 h-3.5 shrink-0" />
+              ) : (
+                <Unlink2 className="w-3.5 h-3.5 shrink-0" />
+              )}
+              <span>{t.cursorSync}</span>
+            </button>
+          )}
+
           {fileMode === 'split' && (
             <button
               type="button"
               data-testid="btn-editor-export-split-zip"
               onClick={onExportSplitZip}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-blue-700 dark:text-blue-400 bg-blue-50/80 dark:bg-blue-950/50 border border-blue-200/80 dark:border-blue-800/70 hover:bg-blue-100/80 dark:hover:bg-blue-900/60 rounded-md transition-colors cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-blue-700 dark:text-blue-400 bg-blue-50/80 dark:bg-blue-950/50 border border-blue-200/80 dark:border-blue-800/70 hover:bg-blue-100/80 dark:hover:bg-blue-900/60 rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0"
             >
               <FolderArchive className="w-3.5 h-3.5" />
               <span>{t.downloadSplitZip}</span>
@@ -569,7 +1008,7 @@ export default function JsonEditorPanel({
             data-testid="tab-split-logic"
             aria-selected={activeSplitTab === 'logic'}
             onClick={() => setActiveSplitTab('logic')}
-            className={`inline-flex items-center gap-1.5 py-2 text-xs font-semibold border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
+            className={`inline-flex items-center gap-1.5 py-2 text-xs font-semibold border-b-2 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
               activeSplitTab === 'logic'
                 ? 'border-blue-600 text-blue-700 dark:text-blue-400'
                 : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
@@ -585,7 +1024,7 @@ export default function JsonEditorPanel({
             data-testid="tab-split-layout"
             aria-selected={activeSplitTab === 'layout'}
             onClick={() => setActiveSplitTab('layout')}
-            className={`inline-flex items-center gap-1.5 py-2 text-xs font-semibold border-b-2 transition-colors cursor-pointer whitespace-nowrap ${
+            className={`inline-flex items-center gap-1.5 py-2 text-xs font-semibold border-b-2 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
               activeSplitTab === 'layout'
                 ? 'border-indigo-600 text-indigo-700 dark:text-indigo-400'
                 : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
@@ -608,9 +1047,7 @@ export default function JsonEditorPanel({
             sourceText={combinedText}
             onApply={onApplyCombinedSource}
             onDownload={onExportCombined}
-            locateTarget={locateTarget}
-            locateNonce={locateNonce}
-            locale={locale}
+            {...sharedSyncProps}
           />
         </div>
       ) : displayLayout === 'side-by-side' ? (
@@ -623,9 +1060,7 @@ export default function JsonEditorPanel({
             sourceText={logicText}
             onApply={onApplyLogicSource}
             onDownload={onExportLogicOnly}
-            locateTarget={locateTarget}
-            locateNonce={locateNonce}
-            locale={locale}
+            {...sharedSyncProps}
           />
           <CodePane
             paneKind="layout"
@@ -635,9 +1070,7 @@ export default function JsonEditorPanel({
             sourceText={layoutText}
             onApply={onApplyLayoutSource}
             onDownload={onExportLayoutOnly}
-            locateTarget={locateTarget}
-            locateNonce={locateNonce}
-            locale={locale}
+            {...sharedSyncProps}
           />
         </div>
       ) : activeSplitTab === 'logic' ? (
@@ -650,9 +1083,7 @@ export default function JsonEditorPanel({
             sourceText={logicText}
             onApply={onApplyLogicSource}
             onDownload={onExportLogicOnly}
-            locateTarget={locateTarget}
-            locateNonce={locateNonce}
-            locale={locale}
+            {...sharedSyncProps}
           />
         </div>
       ) : (
@@ -665,12 +1096,11 @@ export default function JsonEditorPanel({
             sourceText={layoutText}
             onApply={onApplyLayoutSource}
             onDownload={onExportLayoutOnly}
-            locateTarget={locateTarget}
-            locateNonce={locateNonce}
-            locale={locale}
+            {...sharedSyncProps}
           />
         </div>
       )}
     </section>
   );
 }
+

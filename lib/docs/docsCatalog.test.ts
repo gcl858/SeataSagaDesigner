@@ -57,6 +57,12 @@ test('searchDocsChapters filters chapters accurately in both zh-TW and en', () =
   const autoLayoutZh = searchDocsChapters('自動排版', 'zh-TW');
   assert.ok(autoLayoutZh.some((c) => c.slug === '09-auto-layout-and-ai'));
 
+  const sidecarZh = searchDocsChapters('SEATA_SAGA_LAYOUT', 'zh-TW');
+  assert.ok(sidecarZh.some((c) => c.slug === '08-schema-and-faq'));
+
+  const splitVscEn = searchDocsChapters('splitLayoutFile', 'en');
+  assert.ok(splitVscEn.some((c) => c.slug === '07-vscode-extension'));
+
   const none = searchDocsChapters('zzz_no_such_topic_xyz', 'zh-TW');
   assert.equal(none.length, 0);
 

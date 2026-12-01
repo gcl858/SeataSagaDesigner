@@ -20,7 +20,20 @@
 | Input / Output | Task / SubMachine | array / object | 從上下文提取參數（$.[key]）與寫回執行結果（$.#root）的映射規則。 |
 | Status | ServiceTask | object | 依據回傳值或例外動態判定 SU（成功）、FA（失敗）或 UN（未知）。 |
 | Catch / Retry | Task / SubMachine | array | 定義例外類別捕獲轉移目標（Next）與指數退避重試策略（IntervalSeconds、MaxAttempts、BackoffRate）。 |
-| style.bounds / style.sourceAnchor | 設計器視覺中繼 | object | 保存節點座標尺寸（x、y、width、height）與手動釘選之 Catch 錨點（side、ratio）；關閉「包含畫布座標 (style)」時會自動清除。 |
+| style.bounds / style.sourceAnchor | 畫布座標側車 / 相容模式 | object | 預設於拆分雙檔模式獨立儲存至 *.layout.yaml / *.layout.json（不污染純 Seata 定義檔）；切換為「相容單檔」模式時才內嵌於各 State 與 Catch 項目中。 |
+
+## 畫布座標側車檔規格（SEATA_SAGA_LAYOUT）
+
+拆分雙檔模式產出的 *.layout.yaml / *.layout.json 側車檔採用結構清晰的獨立 Schema，可與同名狀態機檔一同納入 Git 版控（或依團隊規範獨立管理），重新匯入時會自動配對組合，若有新增節點則僅針對未登錄座標之節點補算位置，並安全忽略已刪除的過期節點座標：
+
+| 側車欄位 | 型別 | 說明 |
+| --- | --- | --- |
+| SchemaVersion | string | 固定為 "1.0"，標示側車座標檔格式版本。 |
+| Type | string | 固定為 SEATA_SAGA_LAYOUT，讓批次匯入器自動辨識並配對側車檔。 |
+| StateMachineName | string | 對應主狀態機的 Name，作為跨格式配對與多檔批次組合的主要依據。 |
+| Start.bounds | object | StartState 起始圓形節點的畫布座標與尺寸（x、y、width、height）。 |
+| States.<StateName>.bounds | object | 各狀態節點在畫布上的座標與尺寸。 |
+| States.<StateName>.edges.<Target>.sourceAnchor | object | 手動釘選之 Catch 例外連線邊界錨點（side: top\|right\|bottom\|left，ratio: 0.05–0.95）。 |
 
 ## 伺服器環境變數與部署設定（.env.example）
 
@@ -65,6 +78,7 @@ Default: Fail
 
 | 常見問題 | 解決方式 |
 | --- | --- |
+| 拆分雙檔（*.yaml + *.layout.yaml）匯入時要怎麼一起載入，或只有純定義檔怎麼辦？ | 點擊「匯入」一次多選兩支檔案、直接拖曳進視窗，或直接匯入拆分包 .zip 即可自動配對組合（甚至支援 .yaml 搭配 .layout.json 跨格式組合）；若僅匯入純狀態機檔無側車座標，系統會自動套用五層語意泳道排版，事後也可單獨匯入 .layout.* 座標檔即時套用至現有畫布。 |
 | 匯入舊版純 JSON/YAML 沒有 style.bounds 座標，節點重疊或大型流程被裁切怎麼辦？ | 載入無座標檔案時系統會自動套用多層語意泳道排版；您也可點擊工作列「自動排版 ▾」切換「精簡簡報排版」或「縱向泳道流程」，並使用最低支援至 15% 的「適應畫面」完整檢視 27+ 節點流程。 |
 | 如何調整 Catch 例外連線在起始節點上的出線位置，或恢復自動追蹤？ | 直接拖曳節點邊框上的橘色圓形 Catch 錨點即可沿四個邊界自由釘選位置（亦可在右側屬性面板選擇上／右／下／左與比例）；雙擊橘色錨點或點擊「自動排版」即可恢復 360° 自動追蹤。 |
 | 點擊「AI 排版」提示尚未設定 MINIMAX_API_KEY 或請求等待時間較長怎麼辦？ | 請於伺服器環境變數或 Settings > Secrets 設定 MINIMAX_API_KEY；AI 排版支援最高 300 秒逾時上限、即時經過時間計時與中途取消，未設定金鑰時可直接使用同樣支援零遮擋通道繞道的本機「自動排版」。 |

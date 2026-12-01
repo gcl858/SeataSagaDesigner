@@ -43,6 +43,11 @@ export type HostToDesignerMessage =
   | {
       type: 'host:localeChanged';
       locale: Locale;
+    }
+  | {
+      type: 'host:cursorChanged';
+      line: number;
+      fileKind?: 'logic' | 'layout';
     };
 
 export type DesignerToHostMessage =
@@ -171,6 +176,16 @@ export function isValidHostMessage(
   }
   if (msg.type === 'host:localeChanged') {
     return msg.locale === 'zh-TW' || msg.locale === 'en';
+  }
+  if (msg.type === 'host:cursorChanged') {
+    return (
+      typeof msg.line === 'number' &&
+      Number.isInteger(msg.line) &&
+      msg.line >= 1 &&
+      (msg.fileKind === undefined ||
+        msg.fileKind === 'logic' ||
+        msg.fileKind === 'layout')
+    );
   }
   return false;
 }

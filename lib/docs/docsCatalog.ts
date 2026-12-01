@@ -87,12 +87,12 @@ const CHAPTERS_ZH: DocChapter[] = [
               {
                 label: '頂部導覽列',
                 detail:
-                  '切換「畫布設計」、「雙欄同步」、「JSON / YAML」、「執行模擬」與「說明文件」，右側提供一鍵「匯出 JSON」。',
+                  '切換「畫布設計」、「雙欄同步」、「JSON / YAML」、「執行模擬」與「說明文件」，右側提供一鍵「匯出拆分包 (JSON/YAML)」（於相容單檔模式自動切換為單檔匯出）。',
               },
               {
                 label: '工作列',
                 detail:
-                  '切換內建範本、檢視目前狀態機名稱與節點數，執行復原/重做、自動排版與模式選單（橫向主幹泳道／精簡簡報／縱向流程）、MiniMax AI 排版、多檔父子匯入與匯出 YAML／SVG、結構驗證、開啟 VS Code 擴充整合，以及切換語系（繁中/EN）與深淺色主題。',
+                  '切換內建範本、檢視目前狀態機名稱與節點數，執行復原/重做、自動排版與模式選單（橫向主幹泳道／精簡簡報／縱向流程）、MiniMax AI 排版、多檔／座標檔／.zip 拖曳與自動組合匯入、統一「匯出 ▾」拆分包／單檔／SVG 選單、結構驗證、開啟 VS Code 擴充整合，以及切換語系（繁中/EN）與深淺色主題。',
               },
               {
                 label: '左側節點庫與邊緣鉗鈕',
@@ -229,16 +229,39 @@ const CHAPTERS_ZH: DocChapter[] = [
       },
       {
         id: 'bidirectional-editing',
-        heading: '雙向同步與 style.bounds 座標控制',
+        heading: '雙向同步、拆分雙檔（*.layout.*）與雙窗並排編輯',
         paragraphs: [
-          '在畫布上拖曳節點、修改屬性或連線時，右側 JSON/YAML 會即時反映最新結構；反之，當您直接在右側編輯器修改原始碼時，「套用變更至畫布」按鈕會亮起，點擊後即可即時解析並重繪畫布。',
-          '頂部的「包含畫布座標 (style)」核取方塊可控制輸出是否保留每個節點的 style.bounds（x、y、width、height）資訊：開發設計期建議保持勾選以保留排版，部署至極簡執行環境時可取消勾選以產出純語意定義檔。',
+          '在畫布上拖曳節點、修改屬性或連線時，右側原始碼會即時反映最新結構；反之，當您直接在編輯器修改原始碼時，「套用變更至畫布」按鈕會亮起，點擊後即可即時解析並重繪畫布。',
+          '為避免畫布座標（style.bounds 與 style.sourceAnchor）污染正式環境的 Apache Seata STATE_LANG 定義檔，編輯器預設採用「拆分雙檔」架構，將純業務邏輯（如 reduceInventoryAndBalance.yaml / .json）與視覺座標側車檔（reduceInventoryAndBalance.layout.yaml / .layout.json）自動分離：在「雙欄同步」檢視下可透過「狀態機定義」與「畫布座標」分頁即時檢視，且點擊畫布節點或 Catch 連線時兩支檔案都會同步捲動並高亮對應區塊；切換至「JSON / YAML」檢視時則並排同時顯示左右兩支檔案。若專案仍使用舊版內嵌格式，亦可一鍵切換為「相容單檔」模式。',
+        ],
+        figures: [
+          {
+            src: '/docs/images/03-split-layout-sidecar-flash.png',
+            alt: '雙欄同步模式在拆分雙檔下切換至畫布座標分頁並同步高亮 ReduceBalance 座標區塊的截圖',
+            caption:
+              '圖 3-2：拆分雙檔模式於「畫布座標」分頁中即時顯示 .layout.json / .layout.yaml 側車檔，點擊畫布上的 ReduceBalance 同步定位並高亮 L22–29 座標區段。',
+          },
+          {
+            src: '/docs/images/03-split-side-by-side.png',
+            alt: 'JSON / YAML 全螢幕檢視左右並排顯示純狀態機定義與 .layout.yaml 畫布座標側車檔的截圖',
+            caption:
+              '圖 3-3：於「JSON / YAML」檢視中，系統自動以雙窗並排呈現純淨的 Seata 狀態機定義檔（左）與獨立畫布座標側車檔（右），並提供一鍵「打包雙檔 (.zip)」。',
+          },
         ],
         callout: {
           kind: 'info',
-          title: '支援點選連線定位特定欄位',
-          body: '不僅是節點，點擊畫布上的 Choice 條件標籤、Compensate 紫色虛線或 Throwable 橘色例外線時，右側程式碼會直接跳轉並高亮對應的 Choices、CompensateState 或 Catch 區段行號。',
+          title: '支援點選連線定位特定欄位與側車檔錨點',
+          body: '不僅是節點，點擊畫布上的 Choice 條件標籤、Compensate 紫色虛線或 Throwable 橘色例外線時，狀態機定義分頁會跳轉至 Choices、CompensateState 或 Catch 行號，畫布座標分頁則同步定位至對應的節點座標或手動釘選之 edges.<Target>.sourceAnchor 區段。',
         },
+      },
+      {
+        id: 'code-to-canvas-sync',
+        heading: '程式碼游標即時連動畫布（雙向同步）',
+        paragraphs: [
+          '在「雙欄同步」檢視中，當您直接於右側 JSON 或 YAML 編輯器點擊文字、使用方向鍵瀏覽（內建 120ms 防抖動），或在「畫布座標」分頁檢視 .layout.json／.layout.yaml 時，反向解析器會即時識別游標所在的語意區塊並同步選取左側畫布的對應節點或細粒度連線（Next、CompensateState、Default、Choices、Catch 與側車檔 edges 錨點），同時疊加單次柔和藍色脈衝光環提示。',
+          '畫布視角採用智慧可視區判斷：目標位於可視範圍外時才會以 280ms 緩動平移將其帶入中央，已在畫面內時則保持視角穩定不跳動；若想主動置中，點擊編輯器左側行號列（Line Gutter）或頂部麵包屑列的準星按鈕即可隨時強制置中。',
+          '由程式碼觸發同步時，編輯器改以柔和常駐底色標示目前區段且不搶奪捲動位置，徹底避免回饋迴圈；頂部麵包屑列會顯示節點類型或可點擊跳轉的連線起訖節點（草稿中尚未套用的新狀態也會以琥珀色提示並提供「立即套用」按鈕），工具列並提供「游標同步」鎖定開關與可拖曳調整寬度的雙欄分隔線。',
+        ],
       },
     ],
   },
@@ -270,15 +293,24 @@ const CHAPTERS_ZH: DocChapter[] = [
       },
       {
         id: 'ast-pipeline-diagram',
-        heading: 'YAML AST 註解保留調和管線原理',
+        heading: '雙檔 YAML AST 註解保留與自動拆分／組合匯入匯出',
         paragraphs: [
-          '每次匯入或套用 YAML 時，系統除了將其轉換為視覺化圖形模型（SagaGraph）外，還會將原始 YAML 文本快照保存為 yamlTemplate。當使用者在畫布上修改節點或重新命名狀態時，序列化器會重新解析 yamlTemplate 的 Document AST，僅針對實際變動的鍵值進行就地更新或鍵名遷移，從而完整守住每一個註解節點與原本的屬性順序。',
+          '每次匯入或套用 YAML 時，系統除了將其轉換為視覺化圖形模型（SagaGraph）外，還會分別將純狀態機原始碼保存為 yamlTemplate、將側車座標檔保存為 layoutYamlTemplate。當使用者在畫布上拖曳節點、調整 Catch 錨點或重新命名狀態時，兩份檔案皆會透過 YAML Document AST 就地調和更新與鍵名遷移，完整守住雙檔的所有 # 註解與屬性順序。',
+          '匯出時可透過工作列「匯出 ▾」選單一鍵輸出 YAML/JSON 拆分雙檔包（.zip）、同時下載兩支獨立檔案、打包完整父子專案包（每個狀態機自動拆分 2 檔），或單獨匯出純狀態機檔／畫布座標檔／相容單檔／SVG。重新匯入時支援一次多選、拖曳整個資料夾檔案或直接匯入 .zip，系統會依 StateMachineName 與檔名自動將 .yaml/.json 與 .layout.yaml/.layout.json 配對組合（亦支援跨格式配對或單獨匯入 .layout.* 座標檔即時套用至現有畫布）。',
+        ],
+        figures: [
+          {
+            src: '/docs/images/04-split-export-menu.png',
+            alt: '工作列匯出下拉選單顯示自動拆分雙檔包、同時下載兩支獨立檔案、僅匯出純狀態機與畫布座標選項的截圖',
+            caption:
+              '圖 4-2：工作列統一「匯出 ▾」選單提供 YAML/JSON 拆分雙檔包 (.zip)、同時下載兩支獨立檔、父子完整專案包與單檔／SVG 匯出選項。',
+          },
         ],
         diagram: {
           id: 'yaml-ast-pipeline',
           title: 'YAML v2 AST 註解無損調和管線',
           caption:
-            '架構圖 4-1：YAML 原始碼同時建立視覺圖形與 AST 註解範本，經畫布編輯與重命名調和後輸出無損註解的 .saga.yaml。',
+            '架構圖 4-1：YAML 原始碼同時建立視覺圖形與 AST 註解範本，經畫布編輯與重命名調和後輸出無損註解的 .saga.yaml 與 .layout.yaml。',
         },
       },
       {
@@ -500,17 +532,17 @@ cd seata-saga-vscode-web && npx @vscode/vsce package --target web && code --inst
       },
       {
         id: 'live-webview-bridge',
-        heading: 'VS Code Webview 實機模擬與雙向通訊協定',
+        heading: 'VS Code Webview 實機模擬與雙檔同步協定',
         paragraphs: [
-          '在未安裝到 VS Code 之前，您可以直接切換至彈窗的第三個分頁「VS Code Webview 實機模擬」，立即在瀏覽器內體驗完整的 VS Code Host 雙向同步行為：左側模擬 VS Code TextDocument 原始碼、Problems 診斷面板與即時 postMessage 訊號紀錄，右側則以真實 ?embed=vscode 模式掛載本設計器。',
-          '當您在右側視覺畫布點擊任意節點（如 PaymentSubMachine）時，上方宿主狀態列會立即顯示 Reveal PaymentSubMachine (L78-98)，代表在真實 VS Code 中已同步將並排文字編輯器捲動並閃爍高亮第 78–98 行。',
+          '在未安裝到 VS Code 之前，您可以直接切換至彈窗的第三個分頁「VS Code Webview 實機模擬」，立即在瀏覽器內體驗完整的 VS Code Host 雙向同步行為：左側模擬 VS Code TextDocument（支援在 .saga.yaml 純狀態機檔與 .layout.yaml 畫布座標側車檔分頁間切換）、Problems 診斷面板與即時 postMessage 訊號紀錄，右側則以真實 ?embed=vscode 模式掛載本設計器。',
+          '當您在右側視覺畫布拖曳節點或編輯屬性時，系統會透過 designer:updateDocument 同步回寫純狀態機內容至主檔、並將座標側車內容寫入同目錄 .layout.yaml；點擊任意節點時上方宿主狀態列會立即顯示 Reveal 行號範圍，代表在真實 VS Code 中已同步將並排文字編輯器捲動並閃爍高亮對應行數。',
         ],
         figures: [
           {
             src: '/docs/images/07-vscode-live-bridge.png',
-            alt: 'VS Code Webview 實機模擬分頁顯示 orderFulfillment.saga.yaml、Reveal 行號同步與 postMessage 紀錄的截圖',
+            alt: 'VS Code Webview 實機模擬分頁顯示 .saga.yaml 與 .layout.yaml 雙檔分頁、深色主題同步與 postMessage 紀錄的截圖',
             caption:
-              '圖 7-2：內建 VS Code Webview 實機模擬介面，展示深色主題同步、窄窗自動收合左側節點庫、即時 Problems 診斷與點擊節點觸發行號定位。',
+              '圖 7-2：內建 VS Code Webview 實機模擬介面，展示 .saga.yaml 與 .layout.yaml 雙檔配對同步、深色主題跟隨、窄窗自動收合左側節點庫與即時 Problems 診斷。',
           },
         ],
       },
@@ -518,13 +550,13 @@ cd seata-saga-vscode-web && npx @vscode/vsce package --target web && code --inst
         id: 'vscode-bridge-diagram',
         heading: '雙環境 Host Bridge 安全架構與設定項目',
         paragraphs: [
-          '擴充套件在 Webview 內強制啟用嚴格 Content-Security-Policy，僅允許 https:// 與 http://localhost 來源載入設計器，並透過明確的 Origin 驗證雙向轉發 postMessage 訊息。於工作區開啟 *.saga.yaml / *.saga.json 時會自動掃描同專案子狀態機，支援原生 Ctrl+S 存檔、Ctrl+Z 復原與 Git Diff 檢視。',
+          '擴充套件在 Webview 內強制啟用嚴格 Content-Security-Policy，僅允許 https:// 與 http://localhost 來源載入設計器，並透過明確的 Origin 驗證雙向轉發 postMessage 訊息。於工作區開啟 *.saga.yaml / *.saga.json 時會自動掃描同專案子狀態機與其對應的 *.layout.yaml / *.layout.json 側車檔，支援原生 Ctrl+S 存檔、Ctrl+Z 復原與乾淨的 Git Diff 檢視。',
         ],
         diagram: {
           id: 'vscode-bridge',
           title: 'VS Code Web / Desktop 雙環境 Webview Bridge 架構',
           caption:
-            '架構圖 7-1：VS Code Extension Host 透過 CustomTextEditorProvider 與 CSP 驗證中繼層，與 Next.js 設計器完成雙向檔案、子狀態機與診斷同步。',
+            '架構圖 7-1：VS Code Extension Host 透過 CustomTextEditorProvider 與 CSP 驗證中繼層，與 Next.js 設計器完成雙向檔案、側車座標、子狀態機與診斷同步。',
         },
         table: {
           headers: ['VS Code 設定項', '預設值', '功能說明'],
@@ -532,7 +564,8 @@ cd seata-saga-vscode-web && npx @vscode/vsce package --target web && code --inst
             ['seataSaga.designerUrl', '當前應用程式網址', '指定 Webview 載入的 Seata Saga Designer 託管網址（僅接受 https 或 localhost）。'],
             ['seataSaga.defaultFormat', 'yaml', '建立新狀態機或自動建立子狀態機檔案時的預設格式（yaml 或 json）。'],
             ['seataSaga.syncDiagnostics', 'true', '是否將即時拓樸驗證錯誤與警告同步顯示至 VS Code「問題（Problems）」面板。'],
-            ['seataSaga.autoScanSubMachines', 'true', '是否自動掃描工作區內的 *.saga.* 檔案以支援跨檔 SubStateMachine 雙擊鑽取。'],
+            ['seataSaga.autoScanSubMachines', 'true', '是否自動掃描工作區內的 *.saga.* 與對應 *.layout.* 檔案以支援跨檔 SubStateMachine 雙擊鑽取。'],
+            ['seataSaga.splitLayoutFile', 'true', '預設啟用拆分雙檔模式：將畫布座標與 Catch 錨點獨立儲存於同目錄 *.layout.yaml / *.layout.json，保持狀態機定義檔純淨。'],
           ],
         },
       },
@@ -567,7 +600,25 @@ cd seata-saga-vscode-web && npx @vscode/vsce package --target web && code --inst
             ['Input / Output', 'Task / SubMachine', 'array / object', '從上下文提取參數（$.[key]）與寫回執行結果（$.#root）的映射規則。'],
             ['Status', 'ServiceTask', 'object', '依據回傳值或例外動態判定 SU（成功）、FA（失敗）或 UN（未知）。'],
             ['Catch / Retry', 'Task / SubMachine', 'array', '定義例外類別捕獲轉移目標（Next）與指數退避重試策略（IntervalSeconds、MaxAttempts、BackoffRate）。'],
-            ['style.bounds / style.sourceAnchor', '設計器視覺中繼', 'object', '保存節點座標尺寸（x、y、width、height）與手動釘選之 Catch 錨點（side、ratio）；關閉「包含畫布座標 (style)」時會自動清除。'],
+            ['style.bounds / style.sourceAnchor', '畫布座標側車 / 相容模式', 'object', '預設於拆分雙檔模式獨立儲存至 *.layout.yaml / *.layout.json（不污染純 Seata 定義檔）；切換為「相容單檔」模式時才內嵌於各 State 與 Catch 項目中。'],
+          ],
+        },
+      },
+      {
+        id: 'layout-sidecar-schema',
+        heading: '畫布座標側車檔規格（SEATA_SAGA_LAYOUT）',
+        paragraphs: [
+          '拆分雙檔模式產出的 *.layout.yaml / *.layout.json 側車檔採用結構清晰的獨立 Schema，可與同名狀態機檔一同納入 Git 版控（或依團隊規範獨立管理），重新匯入時會自動配對組合，若有新增節點則僅針對未登錄座標之節點補算位置，並安全忽略已刪除的過期節點座標：',
+        ],
+        table: {
+          headers: ['側車欄位', '型別', '說明'],
+          rows: [
+            ['SchemaVersion', 'string', '固定為 "1.0"，標示側車座標檔格式版本。'],
+            ['Type', 'string', '固定為 SEATA_SAGA_LAYOUT，讓批次匯入器自動辨識並配對側車檔。'],
+            ['StateMachineName', 'string', '對應主狀態機的 Name，作為跨格式配對與多檔批次組合的主要依據。'],
+            ['Start.bounds', 'object', 'StartState 起始圓形節點的畫布座標與尺寸（x、y、width、height）。'],
+            ['States.<StateName>.bounds', 'object', '各狀態節點在畫布上的座標與尺寸。'],
+            ['States.<StateName>.edges.<Target>.sourceAnchor', 'object', '手動釘選之 Catch 例外連線邊界錨點（side: top|right|bottom|left，ratio: 0.05–0.95）。'],
           ],
         },
       },
@@ -624,6 +675,10 @@ Default: Fail`,
         table: {
           headers: ['常見問題', '解決方式'],
           rows: [
+            [
+              '拆分雙檔（*.yaml + *.layout.yaml）匯入時要怎麼一起載入，或只有純定義檔怎麼辦？',
+              '點擊「匯入」一次多選兩支檔案、直接拖曳進視窗，或直接匯入拆分包 .zip 即可自動配對組合（甚至支援 .yaml 搭配 .layout.json 跨格式組合）；若僅匯入純狀態機檔無側車座標，系統會自動套用五層語意泳道排版，事後也可單獨匯入 .layout.* 座標檔即時套用至現有畫布。',
+            ],
             [
               '匯入舊版純 JSON/YAML 沒有 style.bounds 座標，節點重疊或大型流程被裁切怎麼辦？',
               '載入無座標檔案時系統會自動套用多層語意泳道排版；您也可點擊工作列「自動排版 ▾」切換「精簡簡報排版」或「縱向泳道流程」，並使用最低支援至 15% 的「適應畫面」完整檢視 27+ 節點流程。',
@@ -714,15 +769,16 @@ Default: Fail`,
         },
         codeBlock: {
           language: 'yaml',
-          title: 'Catch 錨點手動釘選於 YAML 的儲存格式（關閉「包含畫布座標」時會自動省略）',
-          code: `Catch:
-  - Exceptions:
-      - java.lang.Throwable
-    Next: NotifyOpsIfNeeded
-    style:
-      sourceAnchor:
-        side: right
-        ratio: 0.72`,
+          title: 'Catch 錨點手動釘選格式（拆分雙檔預設寫入 .layout.yaml；相容單檔則內嵌於 Catch[].style）',
+          code: `# *.layout.yaml（預設拆分雙檔模式）
+States:
+  ReduceBalance:
+    bounds: { x: 604, y: 107, width: 196, height: 74 }
+    edges:
+      NotifyOpsIfNeeded:
+        sourceAnchor:
+          side: right
+          ratio: 0.72`,
         },
       },
       {
@@ -778,12 +834,12 @@ const CHAPTERS_EN: DocChapter[] = [
               {
                 label: 'Top Navigation Bar',
                 detail:
-                  'Switch cleanly between Designer, Split View, JSON / YAML, Simulator, and Docs, with a primary Export JSON action on the right.',
+                  'Switch cleanly between Designer, Split View, JSON / YAML, Simulator, and Docs, with a primary Export Split (JSON/YAML) bundle action on the right.',
               },
               {
                 label: 'Workspace Toolbar',
                 detail:
-                  'Switch templates, view machine metrics, trigger Undo/Redo, Auto Layout & style dropdown (Horizontal Swimlane / Compact / Vertical), MiniMax AI Layout, multi-file Import/Export YAML & SVG, Diagnostics, VS Code Extension packaging, Locale (ZH/EN), and Light/Dark theme.',
+                  'Switch templates, view machine metrics, trigger Undo/Redo, Auto Layout & style dropdown (Horizontal Swimlane / Compact / Vertical), MiniMax AI Layout, multi-file / layout sidecar / .zip drag-and-drop Import, unified Export menu (Split .zip, pair files, project bundle, single file, SVG), Diagnostics, VS Code Extension packaging, Locale (ZH/EN), and Light/Dark theme.',
               },
               {
                 label: 'Collapsible State Palette',
@@ -920,16 +976,39 @@ const CHAPTERS_EN: DocChapter[] = [
       },
       {
         id: 'bidirectional-editing',
-        heading: 'Bidirectional Sync & Layout Bounds Toggle',
+        heading: 'Bidirectional Sync, Split Layout Sidecars (*.layout.*) & Side-by-Side Editing',
         paragraphs: [
-          'Visual edits immediately regenerate the source pane. Direct edits in the JSON/YAML editor enable Apply to Canvas for instant re-parsing and canvas synchronization.',
-          'Toggle Include layout bounds (style) whenever you want to omit visual coordinates for minimal production payloads.',
+          'Visual edits immediately regenerate the source pane. Direct edits in either code pane enable Apply to Canvas for instant re-parsing and synchronization.',
+          'To keep production Apache Seata STATE_LANG files completely free of canvas coordinates, the editor defaults to Split Files mode, automatically separating pure state machine logic (e.g. reduceInventoryAndBalance.yaml / .json) from visual geometry and pinned Catch anchors (reduceInventoryAndBalance.layout.yaml / .layout.json). In Split View, switch between State Machine and Canvas Layout tabs with synchronized line highlighting in both files; in JSON / YAML view, both files render side-by-side with one-click Export Pair (.zip). Switch to Combined mode anytime for legacy single-file inline style compatibility.',
+        ],
+        figures: [
+          {
+            src: '/docs/images/03-split-layout-sidecar-flash.png',
+            alt: 'Split View Canvas Layout tab highlighting ReduceBalance bounds at lines 22-29 in .layout.json',
+            caption:
+              'Figure 3-2: Split Files mode showing the Canvas Layout sidecar tab with ReduceBalance bounds highlighted at lines L22–29.',
+          },
+          {
+            src: '/docs/images/03-split-side-by-side.png',
+            alt: 'JSON / YAML full-screen view rendering pure state machine YAML on the left and .layout.yaml sidecar on the right',
+            caption:
+              'Figure 3-3: Full-screen JSON / YAML view displays the clean Seata State Machine (left) alongside its Canvas Layout sidecar (right) with one-click Export Pair (.zip).',
+          },
         ],
         callout: {
           kind: 'info',
-          title: 'Edge-Level Precision',
-          body: 'Clicking Choice labels, purple CompensateState arrows, or amber Catch arrows jumps straight to the matching Choices, CompensateState, or Catch lines inside the source state block.',
+          title: 'Edge-Level & Sidecar Precision',
+          body: 'Clicking Choice labels, purple CompensateState arrows, or amber Catch arrows jumps straight to the matching Choices, CompensateState, or Catch lines in the State Machine pane, and highlights the corresponding node bounds or pinned edges.<Target>.sourceAnchor block in the Canvas Layout sidecar.',
         },
+      },
+      {
+        id: 'code-to-canvas-sync',
+        heading: 'Code Cursor to Canvas Sync (Bidirectional)',
+        paragraphs: [
+          'In Split View, clicking text or navigating with arrow keys (with a 120ms debounce) in either the JSON/YAML State Machine tab or the Canvas Layout sidecar tab immediately resolves the active semantic block and highlights the matching canvas node or fine-grained edge (Next, CompensateState, Default, Choices, Catch, and pinned sidecar edges) with a soft single-pulse focus halo.',
+          'The canvas camera uses smart viewport detection: it smoothly pans over 280ms only when the focused target is outside the visible safe area, keeping on-screen targets rock-steady. Click any line number in the editor gutter or the crosshair button in the breadcrumb bar anytime to force-center the target.',
+          'Source-originated sync applies a calm active highlight without hijacking editor scrolling, eliminating feedback loops. The top breadcrumb bar displays the active node type or clickable source/target edge jumps, surfaces an amber apply prompt when the cursor sits inside an unapplied draft state, and pairs with a Cursor Sync lock toggle and draggable split-pane divider.',
+        ],
       },
     ],
   },
@@ -961,15 +1040,24 @@ const CHAPTERS_EN: DocChapter[] = [
       },
       {
         id: 'ast-pipeline-diagram',
-        heading: 'YAML AST Reconciliation Pipeline',
+        heading: 'Dual-File YAML AST Comment Preservation & Auto-Split / Auto-Combine I/O',
         paragraphs: [
-          'When YAML is imported or applied, the original text is retained alongside the SagaGraph as yamlTemplate. Subsequent exports reconcile updated values and renamed state keys in place inside the YAML Document AST so original comments stay anchored.',
+          'When YAML files are imported or applied, the designer retains separate Document AST templates for both the pure state machine (yamlTemplate) and its layout sidecar (layoutYamlTemplate). Node drags, Catch anchor edits, property updates, and state renames reconcile in place across both files so every # comment and key order remains intact.',
+          'Use the unified Export dropdown in the toolbar to download YAML/JSON Split Bundles (.zip), download both files separately, package multi-level parent+sub-machine bundles (2 files per machine), or export logic-only, layout-only, legacy combined, or SVG outputs. On Import (multi-select, drag-and-drop, or .zip), the importer automatically pairs *.yaml/*.json with *.layout.yaml/*.layout.json—even across formats—or applies a standalone .layout.* file directly onto the active canvas.',
+        ],
+        figures: [
+          {
+            src: '/docs/images/04-split-export-menu.png',
+            alt: 'Toolbar Export dropdown menu showing YAML/JSON Split Bundles (.zip), separate pair downloads, logic-only, layout-only, combined, and SVG options',
+            caption:
+              'Figure 4-2: Unified Export dropdown supporting Auto-Split .zip bundles, separate pair downloads, full parent-child project bundles, single-file exports, and SVG.',
+          },
         ],
         diagram: {
           id: 'yaml-ast-pipeline',
           title: 'YAML v2 AST Comment-Preserving Pipeline',
           caption:
-            'Diagram 4-1: Original YAML feeds both the visual graph and AST template; edits reconcile in place to emit comment-safe .saga.yaml.',
+            'Diagram 4-1: Original YAML feeds both the visual graph and AST templates; edits reconcile in place to emit comment-safe .saga.yaml and .layout.yaml.',
         },
       },
       {
@@ -1188,16 +1276,16 @@ cd seata-saga-vscode-web && npx @vscode/vsce package --target web && code --inst
       },
       {
         id: 'live-webview-bridge',
-        heading: 'Interactive Live Webview Bridge Sandbox',
+        heading: 'Interactive Live Webview Bridge Sandbox (Dual-File Sync)',
         paragraphs: [
-          'Switch to the Live Webview Bridge tab inside the modal to test the real ?embed=vscode postMessage protocol right in your browser. Click any node inside the embedded designer to observe live Reveal Source line synchronization, Problems panel diagnostics, theme mirroring, and workspace sub-machine drill-down.',
+          'Switch to the Live Webview Bridge tab inside the modal to test the real ?embed=vscode postMessage protocol right in your browser. Inspect both the pure .saga.yaml document and its paired .layout.yaml sidecar tab on the left while interacting with the real embedded designer on the right to observe live bidirectional updates, Reveal Source line tracking, Problems panel diagnostics, theme mirroring, and workspace sub-machine drill-down.',
         ],
         figures: [
           {
             src: '/docs/images/07-vscode-live-bridge.png',
-            alt: 'Live VS Code Webview Bridge simulator showing orderFulfillment.saga.yaml and Reveal PaymentSubMachine (L78-98)',
+            alt: 'Live VS Code Webview Bridge simulator showing .saga.yaml and .layout.yaml tabs, dark theme mirroring, and postMessage log',
             caption:
-              'Figure 7-2: Live Webview Bridge sandbox proving real bidirectional postMessage sync, dark theme mirroring, narrow-pane auto-collapse, and Reveal Source line tracking.',
+              'Figure 7-2: Live Webview Bridge sandbox proving bidirectional .saga.yaml + .layout.yaml sidecar sync, dark theme mirroring, narrow-pane auto-collapse, and Problems diagnostics.',
           },
         ],
       },
@@ -1205,13 +1293,13 @@ cd seata-saga-vscode-web && npx @vscode/vsce package --target web && code --inst
         id: 'vscode-bridge-diagram',
         heading: 'Dual-Runtime Host Bridge Architecture & Settings',
         paragraphs: [
-          'The Webview enforces strict Content-Security-Policy rules (allowing only https:// or http://localhost origins) and origin-checked postMessage relaying, integrating seamlessly with VS Code native save, undo, Git Diff, Problems diagnostics, and multi-file sub-machine scanning.',
+          'The Webview enforces strict Content-Security-Policy rules (allowing only https:// or http://localhost origins) and origin-checked postMessage relaying, integrating seamlessly with VS Code native save, undo, clean Git Diffs (via automatic sibling .layout.* sidecars), Problems diagnostics, and multi-file sub-machine scanning.',
         ],
         diagram: {
           id: 'vscode-bridge',
           title: 'VS Code Web & Desktop Dual-Runtime Bridge Architecture',
           caption:
-            'Diagram 7-1: CustomTextEditorProvider and CSP-verified Webview relay synchronize documents, workspace sub-machines, diagnostics, and source line highlights.',
+            'Diagram 7-1: CustomTextEditorProvider and CSP-verified Webview relay synchronize documents, layout sidecars, workspace sub-machines, diagnostics, and source line highlights.',
         },
         table: {
           headers: ['VS Code Setting', 'Default', 'Description'],
@@ -1219,7 +1307,8 @@ cd seata-saga-vscode-web && npx @vscode/vsce package --target web && code --inst
             ['seataSaga.designerUrl', 'Current app origin', 'Hosted designer URL loaded inside the Webview (https or localhost only).'],
             ['seataSaga.defaultFormat', 'yaml', 'Default file format for newly scaffolded root and sub-state machines (yaml or json).'],
             ['seataSaga.syncDiagnostics', 'true', 'Publish topology errors and warnings directly into the VS Code Problems panel.'],
-            ['seataSaga.autoScanSubMachines', 'true', 'Scan workspace *.saga.* files automatically for cross-file SubStateMachine drill-down.'],
+            ['seataSaga.autoScanSubMachines', 'true', 'Scan workspace *.saga.* files and sibling *.layout.* sidecars automatically for cross-file SubStateMachine drill-down.'],
+            ['seataSaga.splitLayoutFile', 'true', 'Keep Seata StateMachine files pure by storing canvas bounds and Catch anchors in sibling *.layout.yaml / *.layout.json sidecars.'],
           ],
         },
       },
@@ -1254,7 +1343,25 @@ cd seata-saga-vscode-web && npx @vscode/vsce package --target web && code --inst
             ['Input / Output', 'Task / SubMachine', 'array / object', 'Context extraction ($.[key]) and return value mapping ($.#root).'],
             ['Status', 'ServiceTask', 'object', 'Expression mapping to classify execution outcome as SU, FA, or UN.'],
             ['Catch / Retry', 'Task / SubMachine', 'array', 'Exception catch routing (Next) and exponential backoff retry policies.'],
-            ['style.bounds / style.sourceAnchor', 'Designer Layout Meta', 'object', 'Stores node geometry (x, y, width, height) and manually pinned Catch anchors (side, ratio); stripped cleanly when Include Layout (style) is disabled.'],
+            ['style.bounds / style.sourceAnchor', 'Layout Sidecar / Combined', 'object', 'Stored cleanly in sibling *.layout.yaml / *.layout.json sidecars by default (keeping production Seata files pure), or embedded inline when switched to Combined mode.'],
+          ],
+        },
+      },
+      {
+        id: 'layout-sidecar-schema',
+        heading: 'Canvas Layout Sidecar Schema (SEATA_SAGA_LAYOUT)',
+        paragraphs: [
+          'In Split Files mode, visual geometry and pinned Catch anchors are saved to a companion *.layout.yaml / *.layout.json file. On re-import, coordinates re-attach automatically, newly added states are placed safely without collisions, and stale entries for deleted states are safely ignored:',
+        ],
+        table: {
+          headers: ['Sidecar Field', 'Type', 'Description'],
+          rows: [
+            ['SchemaVersion', 'string', 'Fixed "1.0" sidecar format version identifier.'],
+            ['Type', 'string', 'Fixed SEATA_SAGA_LAYOUT discriminator used by the auto-combining batch importer.'],
+            ['StateMachineName', 'string', 'Matches the companion state machine Name for cross-format and multi-file pairing.'],
+            ['Start.bounds', 'object', 'Canvas coordinates and dimensions (x, y, width, height) for the StartState node.'],
+            ['States.<StateName>.bounds', 'object', 'Canvas geometry for each state node.'],
+            ['States.<StateName>.edges.<Target>.sourceAnchor', 'object', 'Manually pinned Catch border anchor (side: top|right|bottom|left, ratio: 0.05–0.95).'],
           ],
         },
       },
@@ -1311,6 +1418,10 @@ Default: Fail`,
         table: {
           headers: ['Question', 'Solution'],
           rows: [
+            [
+              'How do I import split files (*.yaml + *.layout.yaml) together, or load a pure state machine without a layout file?',
+              'Select both files together in Import, drag-and-drop them onto the workspace, or import a split .zip bundle—the designer pairs them automatically (even cross-format .yaml + .layout.json). Logic-only files without a sidecar are auto-laid out cleanly, and you can also import a standalone .layout.* file afterward to apply coordinates onto the active canvas.',
+            ],
             [
               'Imported legacy JSON/YAML lacks style.bounds coordinates or large flows look clipped.',
               'Coordinate-free files are automatically arranged by the 5-band semantic swimlane layout engine. Use the Auto Layout split menu (Compact Presentation / Vertical Top-Down) and Fit View (down to 15% zoom) to inspect 27+ node workflows completely.',
@@ -1401,15 +1512,16 @@ Default: Fail`,
         },
         codeBlock: {
           language: 'yaml',
-          title: 'Pinned Catch sourceAnchor in YAML (omitted automatically when Include Layout is unchecked)',
-          code: `Catch:
-  - Exceptions:
-      - java.lang.Throwable
-    Next: NotifyOpsIfNeeded
-    style:
-      sourceAnchor:
-        side: right
-        ratio: 0.72`,
+          title: 'Pinned Catch sourceAnchor format (saved in .layout.yaml in Split Files mode, or inline under Catch[].style in Combined mode)',
+          code: `# *.layout.yaml (default Split Files mode)
+States:
+  ReduceBalance:
+    bounds: { x: 604, y: 107, width: 196, height: 74 }
+    edges:
+      NotifyOpsIfNeeded:
+        sourceAnchor:
+          side: right
+          ratio: 0.72`,
         },
       },
       {

@@ -33,17 +33,18 @@
 | 屬性面板微調 | 選取 Catch 連線後，在右側面板選擇自動或四邊方位與 10%–90% 位置滑桿。 | 同步更新畫布、JSON/YAML 與 SVG 匯出。 |
 | 雙擊橘色錨點 | 一鍵解除手動釘選，恢復 360° 智慧自動追蹤模式。 | 移除 style.sourceAnchor 欄位。 |
 
-**Catch 錨點手動釘選於 YAML 的儲存格式（關閉「包含畫布座標」時會自動省略）**
+**Catch 錨點手動釘選格式（拆分雙檔預設寫入 .layout.yaml；相容單檔則內嵌於 Catch[].style）**
 
 ```yaml
-Catch:
-  - Exceptions:
-      - java.lang.Throwable
-    Next: NotifyOpsIfNeeded
-    style:
-      sourceAnchor:
-        side: right
-        ratio: 0.72
+# *.layout.yaml（預設拆分雙檔模式）
+States:
+  ReduceBalance:
+    bounds: { x: 604, y: 107, width: 196, height: 74 }
+    edges:
+      NotifyOpsIfNeeded:
+        sourceAnchor:
+          side: right
+          ratio: 0.72
 ```
 
 ## MiniMax AI 智慧語意排版（300 秒上限・可中途取消・耗時回報）

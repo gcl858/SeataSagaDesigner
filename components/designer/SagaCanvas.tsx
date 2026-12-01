@@ -40,6 +40,14 @@ import {
 } from '@/lib/saga/edgeRouting';
 import { InteractionMode } from './ElementPalette';
 import { Locale, UI_COPY } from '@/lib/saga/i18n';
+import { computeSmartPanForBounds, ViewportBounds } from '@/lib/saga/sourceLocator';
+
+export interface CanvasFocusRequest {
+  kind: 'node' | 'edge';
+  id: string;
+  forceCenter: boolean;
+  nonce: number;
+}
 
 interface SagaCanvasProps {
   graph: SagaGraph;
@@ -66,6 +74,7 @@ interface SagaCanvasProps {
   activeMachineKey?: string;
   availableMachineNames?: ReadonlySet<string>;
   onOpenSubStateMachine?: (nodeId: string) => void;
+  focusRequest?: CanvasFocusRequest | null;
 }
 
 export default function SagaCanvas({
@@ -89,12 +98,34 @@ export default function SagaCanvas({
   activeMachineKey,
   availableMachineNames,
   onOpenSubStateMachine,
+  focusRequest = null,
 }: SagaCanvasProps) {
   const t = UI_COPY[locale];
   const containerRef = useRef<HTMLDivElement>(null);
 
   const [pan, setPan] = useState<Point>({ x: 32, y: 24 });
   const [zoom, setZoom] = useState<number>(1);
+  const panRef = useRef<Point>({ x: 32, y: 24 });
+  const zoomRef = useRef<number>(1);
+  const panAnimRafRef = useRef<number | null>(null);
+  const lastHandledFocusNonceRef = useRef<number>(0);
+
+  useEffect(() => {
+    panRef.current = pan;
+  }, [pan]);
+
+  useEffect(() => {
+    zoomRef.current = zoom;
+  }, [zoom]);
+
+  const cancelPanAnimation = useCallback(() => {
+    if (panAnimRafRef.current !== null) {
+      cancelAnimationFrame(panAnimRafRef.current);
+      panAnimRafRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => cancelPanAnimation, [cancelPanAnimation]);
 
   const [draggingNode, setDraggingNode] = useState<{
     id: string;
@@ -184,6 +215,7 @@ export default function SagaCanvas({
   );
 
   const handleFitView = useCallback(() => {
+    cancelPanAnimation();
     const rect = containerRef.current?.getBoundingClientRect();
     if (!rect || graph.nodes.length === 0) return;
     const minX = Math.min(...graph.nodes.map((n) => n.x));
@@ -200,7 +232,7 @@ export default function SagaCanvas({
     const nextPanY = (rect.height - (maxY - minY) * nextZoom) / 2 - minY * nextZoom;
     setZoom(Number(nextZoom.toFixed(2)));
     setPan({ x: Math.round(nextPanX), y: Math.round(nextPanY) });
-  }, [graph.nodes]);
+  }, [graph.nodes, cancelPanAnimation]);
 
   const didAutoFitRef = useRef<string | null>(null);
   useEffect(() => {
@@ -215,6 +247,7 @@ export default function SagaCanvas({
   }, [activeMachineKey, graph.meta.name, graph.meta.version, handleFitView]);
 
   const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+    cancelPanAnimation();
     if (e.ctrlKey || e.metaKey) {
       e.preventDefault();
       const delta = e.deltaY > 0 ? -0.08 : 0.08;
@@ -336,6 +369,7 @@ export default function SagaCanvas({
 
   const handleCanvasMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
     if (e.target === e.currentTarget || (e.target as HTMLElement).dataset.canvasBg === 'true') {
+      cancelPanAnimation();
       onSelectNode(null);
       onSelectEdge(null);
       setConnectingFrom(null);
@@ -385,6 +419,7 @@ export default function SagaCanvas({
       return;
     }
 
+    cancelPanAnimation();
     onSelectNode(node.id);
     setDraggingNode({
       id: node.id,
@@ -433,6 +468,98 @@ export default function SagaCanvas({
   }, [routedEdges]);
 
   const selectedNode = selectedNodeId ? nodeMap.get(selectedNodeId) ?? null : null;
+
+  const focusKind = focusRequest?.kind ?? null;
+  const focusId = focusRequest?.id ?? null;
+  const focusForceCenter = focusRequest?.forceCenter ?? false;
+  const focusNonce = focusRequest?.nonce ?? 0;
+
+  // Smart viewport pan-into-view when focused from source editor / validation / VS Code host
+  useEffect(() => {
+    if (!focusKind || !focusId || focusNonce <= 0) return;
+    if (lastHandledFocusNonceRef.current === focusNonce) return;
+    lastHandledFocusNonceRef.current = focusNonce;
+
+    const rect = containerRef.current?.getBoundingClientRect();
+    if (!rect || rect.width <= 0 || rect.height <= 0) return;
+
+    let bounds: ViewportBounds | null = null;
+    if (focusKind === 'node') {
+      const targetNode = nodeMap.get(focusId);
+      if (targetNode) {
+        bounds = {
+          minX: targetNode.x,
+          minY: targetNode.y,
+          maxX: targetNode.x + targetNode.width,
+          maxY: targetNode.y + targetNode.height + 24,
+        };
+      }
+    } else {
+      const route = routedEdges.get(focusId);
+      if (route) {
+        const focalX =
+          route.labelPos?.x ?? (route.start.x + route.end.x) / 2;
+        const focalY =
+          route.labelPos?.y ?? (route.start.y + route.end.y) / 2;
+        bounds = {
+          minX: focalX - 56,
+          minY: focalY - 36,
+          maxX: focalX + 56,
+          maxY: focalY + 36,
+        };
+      }
+    }
+
+    if (!bounds) return;
+
+    const startPan = panRef.current;
+    const activeZoom = zoomRef.current;
+    const { shouldPan, targetPan } = computeSmartPanForBounds({
+      bounds,
+      viewportWidth: rect.width,
+      viewportHeight: rect.height,
+      currentPan: startPan,
+      zoom: activeZoom,
+      forceCenter: focusForceCenter,
+      padding: 72,
+    });
+
+    if (!shouldPan) return;
+
+    cancelPanAnimation();
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    if (prefersReducedMotion) {
+      panRef.current = targetPan;
+      setPan(targetPan);
+      return;
+    }
+
+    const durationMs = 280;
+    const startTime = performance.now();
+    const dx = targetPan.x - startPan.x;
+    const dy = targetPan.y - startPan.y;
+
+    const step = (now: number) => {
+      const progress = Math.min(1, (now - startTime) / durationMs);
+      const eased = 1 - Math.pow(1 - progress, 3);
+      const nextPan = {
+        x: Math.round(startPan.x + dx * eased),
+        y: Math.round(startPan.y + dy * eased),
+      };
+      panRef.current = nextPan;
+      setPan(nextPan);
+      if (progress < 1) {
+        panAnimRafRef.current = requestAnimationFrame(step);
+      } else {
+        panAnimRafRef.current = null;
+      }
+    };
+
+    panAnimRafRef.current = requestAnimationFrame(step);
+  }, [focusKind, focusId, focusForceCenter, focusNonce, nodeMap, routedEdges, cancelPanAnimation]);
 
   const renderNodeIcon = (node: SagaNode) => {
     switch (node.type) {
@@ -626,8 +753,31 @@ export default function SagaCanvas({
                   ? '4 3'
                   : undefined;
 
+            const isEdgePulseTarget =
+              isSelected &&
+              focusKind === 'edge' &&
+              focusId === edge.id &&
+              focusNonce > 0;
+
             return (
-              <g key={edge.id} className="pointer-events-auto">
+              <g
+                key={edge.id}
+                data-testid={`saga-edge-${edge.id}`}
+                data-selected={isSelected ? 'true' : 'false'}
+                className="pointer-events-auto"
+              >
+                {/* Soft single-pulse locate halo when synced from source/validation */}
+                {isEdgePulseTarget && (
+                  <path
+                    key={`edge-pulse-${focusNonce}`}
+                    data-testid={`edge-locate-pulse-${edge.id}`}
+                    d={path}
+                    fill="none"
+                    stroke="#3B82F6"
+                    strokeLinecap="round"
+                    className="pointer-events-none saga-edge-locate-pulse"
+                  />
+                )}
                 {/* Invisible wider hit target */}
                 <path
                   d={path}
@@ -712,11 +862,17 @@ export default function SagaCanvas({
             node.type === 'CompensationTrigger';
 
           const isDiamond = node.type === 'Choice';
+          const isNodePulseTarget =
+            isSelected &&
+            focusKind === 'node' &&
+            focusId === node.id &&
+            focusNonce > 0;
 
           return (
             <div
               key={node.id}
               data-testid={`saga-node-${node.id}`}
+              data-selected={isSelected ? 'true' : 'false'}
               style={{
                 left: node.x,
                 top: node.y,
@@ -728,29 +884,39 @@ export default function SagaCanvas({
             >
               {/* Circle Event Nodes */}
               {isCircle && (
-                <button
-                  type="button"
-                  aria-label={`${node.name} (${node.type})`}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    if (mode === 'select') onSelectNode(node.id);
-                  }}
-                  className={`w-full h-full rounded-full flex items-center justify-center bg-white dark:bg-slate-900 shadow-xs transition-shadow cursor-grab active:cursor-grabbing focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
-                    node.type === 'StartState'
-                      ? 'border-2 border-emerald-600 dark:border-emerald-400'
-                      : node.type === 'Succeed'
-                        ? 'border-[3px] border-emerald-600 dark:border-emerald-400'
-                        : node.type === 'Fail'
-                          ? 'border-[3px] border-red-600 dark:border-red-400'
-                          : 'border-2 border-indigo-600 dark:border-indigo-400 bg-indigo-50/70 dark:bg-indigo-950/40'
-                  } ${
-                    isSelected
-                      ? 'ring-2 ring-blue-600 ring-offset-2 dark:ring-offset-slate-950'
-                      : simRingClass
-                  }`}
-                >
-                  {renderNodeIcon(node)}
-                </button>
+                <>
+                  {isNodePulseTarget && (
+                    <span
+                      key={`node-pulse-${focusNonce}`}
+                      data-testid={`node-locate-pulse-${node.id}`}
+                      aria-hidden="true"
+                      className="pointer-events-none absolute -inset-1.5 rounded-full border-2 border-blue-500/80 dark:border-blue-400/80 saga-node-locate-pulse"
+                    />
+                  )}
+                  <button
+                    type="button"
+                    aria-label={`${node.name} (${node.type})`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (mode === 'select') onSelectNode(node.id);
+                    }}
+                    className={`w-full h-full rounded-full flex items-center justify-center bg-white dark:bg-slate-900 shadow-xs transition-shadow cursor-grab active:cursor-grabbing focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
+                      node.type === 'StartState'
+                        ? 'border-2 border-emerald-600 dark:border-emerald-400'
+                        : node.type === 'Succeed'
+                          ? 'border-[3px] border-emerald-600 dark:border-emerald-400'
+                          : node.type === 'Fail'
+                            ? 'border-[3px] border-red-600 dark:border-red-400'
+                            : 'border-2 border-indigo-600 dark:border-indigo-400 bg-indigo-50/70 dark:bg-indigo-950/40'
+                    } ${
+                      isSelected
+                        ? 'ring-2 ring-blue-600 ring-offset-2 dark:ring-offset-slate-950'
+                        : simRingClass
+                    }`}
+                  >
+                    {renderNodeIcon(node)}
+                  </button>
+                </>
               )}
 
               {/* Circle external label below */}
@@ -773,6 +939,14 @@ export default function SagaCanvas({
                   }}
                   className="w-full h-full flex items-center justify-center relative cursor-grab active:cursor-grabbing focus-visible:outline-none"
                 >
+                  {isNodePulseTarget && (
+                    <span
+                      key={`node-pulse-${focusNonce}`}
+                      data-testid={`node-locate-pulse-${node.id}`}
+                      aria-hidden="true"
+                      className="pointer-events-none absolute w-[72px] h-[72px] rotate-45 rounded-lg border-2 border-blue-500/80 dark:border-blue-400/80 saga-node-locate-pulse"
+                    />
+                  )}
                   <div
                     className={`w-[62px] h-[62px] rotate-45 rounded-md bg-amber-50 dark:bg-amber-950/60 border-2 border-amber-600 dark:border-amber-400 shadow-xs transition-shadow ${
                       isSelected
@@ -793,14 +967,23 @@ export default function SagaCanvas({
 
               {/* Rectangular Task Nodes: ServiceTask, ScriptTask, SubStateMachine */}
               {!isCircle && !isDiamond && (
-                <button
-                  type="button"
-                  aria-label={`${node.name} (${node.type})`}
-                  title={
-                    node.type === 'SubStateMachine'
-                      ? t.doubleClickSubMachine
-                      : undefined
-                  }
+                <>
+                  {isNodePulseTarget && (
+                    <span
+                      key={`node-pulse-${focusNonce}`}
+                      data-testid={`node-locate-pulse-${node.id}`}
+                      aria-hidden="true"
+                      className="pointer-events-none absolute -inset-1 rounded-2xl border-2 border-blue-500/80 dark:border-blue-400/80 saga-node-locate-pulse"
+                    />
+                  )}
+                  <button
+                    type="button"
+                    aria-label={`${node.name} (${node.type})`}
+                    title={
+                      node.type === 'SubStateMachine'
+                        ? t.doubleClickSubMachine
+                        : undefined
+                    }
                   onClick={(e) => {
                     e.stopPropagation();
                     if (mode === 'select') onSelectNode(node.id);
@@ -865,6 +1048,7 @@ export default function SagaCanvas({
                     </div>
                   </div>
                 </button>
+                </>
               )}
 
               {/* Dynamic 360° Attached Catch Boundary Markers (draggable along node perimeter) */}
@@ -1159,6 +1343,7 @@ export default function SagaCanvas({
         <button
           type="button"
           onClick={() => {
+            cancelPanAnimation();
             setZoom(1);
             setPan({ x: 32, y: 24 });
           }}

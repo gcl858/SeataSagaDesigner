@@ -143,6 +143,8 @@ test('generated VS Code Web Extension manifest and zero-dep browser bundle are v
   assert.ok(files.some((f) => f.path.endsWith('examples/orderFulfillment.saga.layout.yaml')));
   const logicExample = files.find((f) => f.path.endsWith('examples/orderFulfillment.saga.yaml'))!;
   assert.equal(logicExample.content.includes('bounds:'), false);
+  const readmeFile = files.find((f) => f.path.endsWith('README.md'))!;
+  assert.equal(String(readmeFile.content).includes('seataSaga.splitLayoutFile'), true);
 
   const zipBytes = buildVsCodeExtensionZip(opts);
   assert.ok(zipBytes.length > 2000);

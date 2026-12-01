@@ -14,13 +14,19 @@
 
 *圖 4-1：於 JSON/YAML 檢視中匯入含表頭註解、StartState 行尾註解與 ReduceInventory 區塊註解的 YAML，點擊「套用變更至畫布」後註解結構完全保留。*
 
-## YAML AST 註解保留調和管線原理
+## 雙檔 YAML AST 註解保留與自動拆分／組合匯入匯出
 
-每次匯入或套用 YAML 時，系統除了將其轉換為視覺化圖形模型（SagaGraph）外，還會將原始 YAML 文本快照保存為 yamlTemplate。當使用者在畫布上修改節點或重新命名狀態時，序列化器會重新解析 yamlTemplate 的 Document AST，僅針對實際變動的鍵值進行就地更新或鍵名遷移，從而完整守住每一個註解節點與原本的屬性順序。
+每次匯入或套用 YAML 時，系統除了將其轉換為視覺化圖形模型（SagaGraph）外，還會分別將純狀態機原始碼保存為 yamlTemplate、將側車座標檔保存為 layoutYamlTemplate。當使用者在畫布上拖曳節點、調整 Catch 錨點或重新命名狀態時，兩份檔案皆會透過 YAML Document AST 就地調和更新與鍵名遷移，完整守住雙檔的所有 # 註解與屬性順序。
+
+匯出時可透過工作列「匯出 ▾」選單一鍵輸出 YAML/JSON 拆分雙檔包（.zip）、同時下載兩支獨立檔案、打包完整父子專案包（每個狀態機自動拆分 2 檔），或單獨匯出純狀態機檔／畫布座標檔／相容單檔／SVG。重新匯入時支援一次多選、拖曳整個資料夾檔案或直接匯入 .zip，系統會依 StateMachineName 與檔名自動將 .yaml/.json 與 .layout.yaml/.layout.json 配對組合（亦支援跨格式配對或單獨匯入 .layout.* 座標檔即時套用至現有畫布）。
+
+![工作列匯出下拉選單顯示自動拆分雙檔包、同時下載兩支獨立檔案、僅匯出純狀態機與畫布座標選項的截圖](../public/docs/images/04-split-export-menu.png)
+
+*圖 4-2：工作列統一「匯出 ▾」選單提供 YAML/JSON 拆分雙檔包 (.zip)、同時下載兩支獨立檔、父子完整專案包與單檔／SVG 匯出選項。*
 
 ### YAML v2 AST 註解無損調和管線
 
-*架構圖 4-1：YAML 原始碼同時建立視覺圖形與 AST 註解範本，經畫布編輯與重命名調和後輸出無損註解的 .saga.yaml。*
+*架構圖 4-1：YAML 原始碼同時建立視覺圖形與 AST 註解範本，經畫布編輯與重命名調和後輸出無損註解的 .saga.yaml 與 .layout.yaml。*
 
 ## 支援註解保留的 Seata Saga YAML 範例
 
