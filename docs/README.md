@@ -1,19 +1,20 @@
 # Apache Seata Saga State Machine Designer 完整使用與架構說明文件
 
-本系列文件涵蓋視覺化設計器、360° 動態 Catch 錨點、五層語意自動排版、MiniMax AI 排版、雙欄行號閃爍同步、YAML `#` 註解保留、多檔父子匯入、多層 `SubStateMachine` 巢狀鑽取、分散式事務補償模擬與 VS Code 瀏覽器／桌面版擴充套件的完整圖文操作指南。
+本系列共 10 章工程文件，完整涵蓋視覺化設計器、畫布關聯聚焦追蹤（Spotlight）、雙欄游標雙向同步、YAML `#` 註解無損保留、高解析 SVG／PNG 2x・3x 與剪貼簿圖表匯出、多層 `SubStateMachine` 鑽取、五層語意自動排版、360° Catch 錨點、MiniMax AI 偏好預設集與連線診斷、LIFO 補償模擬，以及 VS Code 離線 `.vsix` 本地伺服器掛載指南。
 
 ## GitHub Pages 部署
 
 部署前，請由儲存庫管理員在 **Settings → Pages → Build and deployment → Source** 選擇 **GitHub Actions**。之後推送至 `main` 或手動執行 **Deploy to GitHub Pages** workflow；若先前執行失敗，請重新執行。靜態建置可在未啟用 Pages 時完成，但部署仍需要此設定。
 
-## 文件目錄
+## 文件目錄（共 10 章）
 
-- [01. 總覽與快速入門指南](./01-getting-started.md) — 認識 Apache Seata Saga State Machine Designer 的完整工作區架構、內建官方範例與 3 分鐘建立第一個分散式事務狀態機的操作流程。
-- [02. 視覺化畫布與 Seata 狀態節點指南](./02-canvas-and-states.md) — 深入了解 8 種 Apache Seata 官方狀態節點、4 種流程與補償連線語意、節點快速工具列，以及左右可收合邊緣鉗鈕的高效畫布操作技巧。
-- [03. 雙欄同步與行號閃爍定位](./03-split-view-sync.md) — 同時開啟視覺化畫布與 JSON/YAML 程式碼面板，體驗點選節點或連線時自動捲動至精確行號並以特效閃爍標示區塊的流暢工作流。
-- [04. YAML 匯入匯出與 # 註解保留技術](./04-yaml-comments.md) — 了解設計器如何透過 YAML v2 AST 樹狀結構對齊機制，在視覺化拖曳、屬性修改與節點重命名過程中完整保留所有 # 註解說明。
-- [05. 多層 SubStateMachine 巢狀子狀態機鑽取](./05-sub-state-machine.md) — 透過內建三層巢狀範例（訂單履約 → 支付結算 → 反詐欺驗證），掌握雙擊進入子狀態機、麵包屑返回父層、循環參考防護與獨立復原歷史的完整機制。
-- [06. 拓樸驗證與分散式事務補償模擬](./06-validation-and-simulation.md) — 使用即時 Seata 規範診斷抽屜與互動式執行模擬器，在部署至正式微服務叢集前完整演練成功提交、異常捕獲（Catch）與 LIFO 反向補償流程。
-- [07. VS Code 離線擴充套件手動編譯（.vsix）與本地伺服器掛載](./07-vscode-extension.md) — 透過 npm run build:vsix 手動編譯自包含的 .vsix 擴充套件，將完整 Seata Saga Designer 網站直接掛載於 VS Code 本地 Port，並於底部狀態列手動切換啟動／停用。
-- [08. Seata STATE_LANG 規格參考與常見問題](./08-schema-and-faq.md) — Apache Seata Saga STATE_LANG JSON / YAML 核心欄位總表、Input/Output 參數表達式語法速查，以及匯入、註解保留與 VS Code 部署常見問題解答。
-- [09. 多層語意自動排版、360° Catch 錨點與 AI 排版](./09-auto-layout-and-ai.md) — 深入掌握針對大型實務 Seata Saga 流程設計的五層語意泳道自動排版、360° 可拖曳 Catch 邊界錨點、無遮擋圓角通道繞道，以及整合 MiniMax 模型的 AI 智慧語意排版。
+- [01. 總覽、工作區架構與快捷鍵地圖](./01-getting-started.md) — 快速掌握 Apache Seata Saga State Machine Designer 的四區域工程工作區、內建實務範本、3 步驟建模流程，以及涵蓋關聯聚焦與巢狀鑽取的完整快捷鍵地圖。
+- [02. 視覺化畫布、8 類狀態節點與關聯聚焦追蹤](./02-canvas-and-states.md) — 深入掌握 8 種官方 Apache Seata 狀態節點、4 種轉移與補償連線語意、懸浮快速操作列，以及專為大型複雜拓樸打造的「畫布關聯聚焦追蹤（Spotlight）」與頂部關聯導覽列。
+- [03. 雙欄雙向同步、拆分座標檔與程式碼游標連動](./03-split-view-sync.md) — 同時操作視覺畫布與 JSON／YAML 程式碼編輯器，掌握預設「拆分雙檔（*.layout.*）」架構、點選畫布即時行號閃爍定位，以及移動程式碼游標反向聯動畫布焦點的完整雙向閉環。
+- [04. YAML 註解無損保留、批次匯入與高解析圖表匯出](./04-yaml-comments.md) — 深入了解雙檔 YAML v2 AST 註解保留技術、多檔／.zip 自動配對匯入，以及專為架構文件與簡報打造的高解析度 SVG、PNG 2x/3x 與剪貼簿一鍵圖表匯出工作流。
+- [05. 多層 SubStateMachine 鑽取與專案父子協作](./05-sub-state-machine.md) — 透過內建三層巢狀範例（訂單履約 → 支付結算 → 反詐欺驗證）與真實臨櫃現金專案範例，完整掌握雙擊鑽取、麵包屑返回、循環防護、獨立復原歷史與多檔父子專案匯入匯出。
+- [06. 五層語意自動排版、360° Catch 錨點與 AI 偏好預設集](./06-auto-layout-and-ai.md) — 深入掌握針對大型實務流程設計的五層語意泳道自動排版、360° 可拖曳 Catch 錨點與無遮擋通道繞道，以及整合 MiniMax 模型的 AI 智慧排版、個人化偏好預設集管理與連線診斷工具。
+- [07. 即時拓樸驗證與 LIFO 分散式補償模擬](./07-validation-and-simulation.md) — 運用即時 Seata STATE_LANG 診斷抽屜與互動式執行模擬器，在部署至微服務叢集前完整演練正向提交、異常捕獲（Catch）、LIFO 反向補償與巢狀子流程遞迴模擬。
+- [08. VS Code 離線擴充套件（.vsix）與本地伺服器掛載](./08-vscode-extension.md) — 透過 npm run build:vsix 手動編譯完全離線自包含的 .vsix 擴充套件，於 VS Code Extension Host 掛載完整設計器網站至本地 Port，並支援底部狀態列一鍵啟停與 Custom Editor 雙向同步。
+- [09. Seata STATE_LANG 規格、側車座標 Schema 與部署設定](./09-schema-and-deployment.md) — Apache Seata Saga STATE_LANG JSON／YAML 核心欄位總表、SEATA_SAGA_LAYOUT 側車座標檔規格、Input/Output 與 SpEL 表達式速查，以及伺服器環境變數與 GitHub Pages 部署指南。
+- [10. 常見問題排除（FAQ）與團隊最佳實務清單](./10-troubleshooting-and-faq.md) — 彙整實務開發中最常遇到的雙檔匯入、大型圖排版、關聯聚焦、高解析 PNG 匯出、AI 排版連線診斷、YAML 註解保留與 VS Code 離線部署排錯解法與團隊規範清單。

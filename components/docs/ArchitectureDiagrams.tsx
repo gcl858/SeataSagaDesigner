@@ -15,16 +15,189 @@ export default function ArchitectureDiagram({
 }: ArchitectureDiagramProps) {
   const isZh = locale === 'zh-TW';
 
-  if (id === 'layout-routing-pipeline') {
+  if (id === 'relation-spotlight-flow') {
     return (
       <svg
-        viewBox="0 0 840 240"
+        viewBox="0 0 840 250"
         className="w-full h-auto block text-slate-800 dark:text-slate-100"
         role="img"
         aria-label={
           isZh
-            ? '多層語意自動排版與無遮擋通道繞道管線架構圖'
-            : 'Saga-aware multi-band auto-layout and obstacle-free corridor routing pipeline'
+            ? '畫布關聯聚焦追蹤與模擬器優先權協作架構圖'
+            : 'Canvas Relation Spotlight and simulator priority flow diagram'
+        }
+      >
+        <defs>
+          <marker
+            id="spot-arrow"
+            viewBox="0 0 10 10"
+            refX="8"
+            refY="5"
+            markerWidth="6"
+            markerHeight="6"
+            orient="auto-start-reverse"
+          >
+            <path d="M 0 1 L 10 5 L 0 9 z" className="fill-blue-600 dark:fill-blue-400" />
+          </marker>
+          <marker
+            id="spot-cyan"
+            viewBox="0 0 10 10"
+            refX="8"
+            refY="5"
+            markerWidth="6"
+            markerHeight="6"
+            orient="auto-start-reverse"
+          >
+            <path d="M 0 1 L 10 5 L 0 9 z" className="fill-cyan-600 dark:fill-cyan-400" />
+          </marker>
+          <marker
+            id="spot-emerald"
+            viewBox="0 0 10 10"
+            refX="8"
+            refY="5"
+            markerWidth="6"
+            markerHeight="6"
+            orient="auto-start-reverse"
+          >
+            <path d="M 0 1 L 10 5 L 0 9 z" className="fill-emerald-600 dark:fill-emerald-400" />
+          </marker>
+        </defs>
+
+        {/* Stage 1: Trigger Anchor */}
+        <rect
+          x="14"
+          y="22"
+          width="174"
+          height="156"
+          rx="10"
+          className="fill-white dark:fill-slate-900 stroke-slate-300 dark:stroke-slate-700"
+          strokeWidth="1.5"
+        />
+        <text x="101" y="48" textAnchor="middle" className="fill-blue-700 dark:fill-blue-400 text-[11px] font-mono font-semibold">
+          TRIGGER ANCHOR
+        </text>
+        <text x="101" y="70" textAnchor="middle" className="fill-slate-900 dark:fill-slate-100 text-[13px] font-semibold">
+          {isZh ? '聚焦焦點來源' : 'Focus Triggers'}
+        </text>
+        <text x="28" y="98" className="fill-slate-600 dark:text-slate-300 text-[11px]">
+          {isZh ? '• 懸停 / 點選節點或連線' : '• Hover / Select Node/Edge'}
+        </text>
+        <text x="28" y="120" className="fill-slate-600 dark:text-slate-300 text-[11px]">
+          {isZh ? '• 快捷鍵 H 開關聚焦' : '• H Key: Toggle Spotlight'}
+        </text>
+        <text x="28" y="142" className="fill-slate-600 dark:text-slate-300 text-[11px]">
+          {isZh ? '• 快捷鍵 P 釘選鎖定' : '• P Key: Pin Active Focus'}
+        </text>
+        <text x="28" y="164" className="fill-slate-500 dark:text-slate-400 text-[10px] font-mono">
+          Esc · Clear Focus/Pin
+        </text>
+
+        <line x1="188" y1="100" x2="216" y2="100" className="stroke-blue-600 dark:stroke-blue-400" strokeWidth="1.75" markerEnd="url(#spot-arrow)" />
+
+        {/* Stage 2: BFS Traversal Engine */}
+        <rect
+          x="224"
+          y="22"
+          width="196"
+          height="156"
+          rx="10"
+          className="fill-blue-50/60 dark:fill-blue-950/35 stroke-blue-500 dark:stroke-blue-400"
+          strokeWidth="1.75"
+        />
+        <text x="322" y="48" textAnchor="middle" className="fill-blue-700 dark:fill-blue-300 text-[11px] font-mono font-semibold">
+          GRAPH BFS ENGINE
+        </text>
+        <text x="322" y="70" textAnchor="middle" className="fill-slate-900 dark:fill-slate-100 text-[13px] font-semibold">
+          {isZh ? '雙向血緣分析器 (L)' : 'Bi-Directional BFS (L)'}
+        </text>
+        <rect x="240" y="84" width="164" height="32" rx="6" className="fill-white dark:fill-slate-900 stroke-slate-200 dark:stroke-slate-700" strokeWidth="1" />
+        <text x="322" y="104" textAnchor="middle" className="fill-slate-800 dark:fill-slate-200 text-[11px] font-medium">
+          {isZh ? '1 層直連 (Direct 1-Hop)' : 'Direct (1-Hop Neighbors)'}
+        </text>
+        <rect x="240" y="126" width="164" height="32" rx="6" className="fill-white dark:fill-slate-900 stroke-blue-300 dark:stroke-blue-700" strokeWidth="1" />
+        <text x="322" y="146" textAnchor="middle" className="fill-blue-700 dark:fill-blue-300 text-[11px] font-semibold">
+          {isZh ? '全路徑血緣 (Full Lineage)' : 'Full Lineage (+Hop Dist)'}
+        </text>
+
+        {/* Split to Canvas Render & Top Relation Bar */}
+        <path d="M 420 76 C 446 76 446 58 474 58" fill="none" className="stroke-cyan-600 dark:stroke-cyan-400" strokeWidth="1.75" markerEnd="url(#spot-cyan)" />
+        <path d="M 420 126 C 446 126 446 142 474 142" fill="none" className="stroke-emerald-600 dark:stroke-emerald-400" strokeWidth="1.75" markerEnd="url(#spot-emerald)" />
+
+        {/* Stage 3A: Canvas Visual Layer */}
+        <rect
+          x="482"
+          y="16"
+          width="342"
+          height="78"
+          rx="10"
+          className="fill-white dark:fill-slate-900 stroke-slate-300 dark:stroke-slate-700"
+          strokeWidth="1.5"
+        />
+        <text x="498" y="40" className="fill-slate-900 dark:fill-slate-100 text-[12px] font-semibold">
+          {isZh ? '畫布語意高亮與流動動畫（自動壓暗背景）' : 'Canvas Semantic Highlight & Flow Overlay'}
+        </text>
+        <text x="498" y="62" className="fill-cyan-700 dark:fill-cyan-300 text-[11px] font-mono">
+          {isZh ? '■ 青藍 上游' : '■ Cyan Upstream'}
+        </text>
+        <text x="594" y="62" className="fill-emerald-700 dark:fill-emerald-300 text-[11px] font-mono">
+          {isZh ? '■ 翠綠 下游' : '■ Emerald Downstream'}
+        </text>
+        <text x="716" y="62" className="fill-amber-700 dark:fill-amber-300 text-[11px] font-mono">
+          {isZh ? '⋯ Catch / 補償' : '⋯ Catch / Comp'}
+        </text>
+        <text x="498" y="82" className="fill-slate-500 dark:fill-slate-400 text-[10px]">
+          {isZh ? '尊重 prefers-reduced-motion，可獨立切換流動脈衝動畫' : 'Respects prefers-reduced-motion with independent Flow toggle'}
+        </text>
+
+        {/* Stage 3B: Top Relation Bar */}
+        <rect
+          x="482"
+          y="106"
+          width="342"
+          height="74"
+          rx="10"
+          className="fill-white dark:fill-slate-900 stroke-emerald-500 dark:stroke-emerald-500/80"
+          strokeWidth="1.5"
+        />
+        <text x="498" y="130" className="fill-slate-900 dark:fill-slate-100 text-[12px] font-semibold">
+          {isZh ? '頂部懸浮關聯導覽列 (CanvasRelationBar)' : 'Top Floating Relation Bar (CanvasRelationBar)'}
+        </text>
+        <text x="498" y="152" className="fill-slate-600 dark:text-slate-300 text-[11px]">
+          {isZh ? '• 上游 / 下游節點一鍵跳轉置中（>3 自動收折至 +N 選單）' : '• One-click Upstream / Downstream jumps (+N overflow menu)'}
+        </text>
+        <text x="498" y="170" className="fill-slate-600 dark:text-slate-300 text-[11px]">
+          {isZh ? '• 連線焦點模式：來源節點 → 標籤 → 目標節點雙端快速跳轉' : '• Edge Focus mode: Source -> Label -> Target endpoint jumps'}
+        </text>
+
+        {/* Bottom Priority Guard */}
+        <rect
+          x="14"
+          y="196"
+          width="810"
+          height="40"
+          rx="8"
+          className="fill-amber-50/70 dark:fill-amber-950/35 stroke-amber-300 dark:stroke-amber-800/80"
+          strokeWidth="1"
+        />
+        <text x="419" y="220" textAnchor="middle" className="fill-amber-900 dark:fill-amber-200 text-[11.5px] font-medium">
+          {isZh
+            ? '優先權協作保護：當「執行模擬」產生活躍軌跡時，關聯聚焦自動禮讓給 SU / FA / COMPENSATED 模擬著色，避免視覺衝突'
+            : 'Priority Guard: Yields automatically whenever an active Simulation trace is displayed so SU / FA / COMPENSATED states remain clear'}
+        </text>
+      </svg>
+    );
+  }
+
+  if (id === 'layout-routing-pipeline') {
+    return (
+      <svg
+        viewBox="0 0 840 245"
+        className="w-full h-auto block text-slate-800 dark:text-slate-100"
+        role="img"
+        aria-label={
+          isZh
+            ? '四階段自動排版、360° 繞道與 AI 偏好精修管線架構圖'
+            : 'Four-stage auto-layout, 360-degree corridor routing, and AI preset refinement pipeline'
         }
       >
         <defs>
@@ -42,93 +215,93 @@ export default function ArchitectureDiagram({
         </defs>
 
         {/* Stage 1 */}
-        <rect x="14" y="34" width="182" height="172" rx="10" className="fill-white dark:fill-slate-900 stroke-slate-300 dark:stroke-slate-700" strokeWidth="1.5" />
-        <text x="105" y="62" textAnchor="middle" className="fill-blue-700 dark:fill-blue-400 text-[11px] font-mono font-semibold">
-          STAGE 1 · DAG
+        <rect x="14" y="28" width="182" height="176" rx="10" className="fill-white dark:fill-slate-900 stroke-slate-300 dark:stroke-slate-700" strokeWidth="1.5" />
+        <text x="105" y="54" textAnchor="middle" className="fill-blue-700 dark:fill-blue-400 text-[11px] font-mono font-semibold">
+          STAGE 1 · SWIMLANES
         </text>
-        <text x="105" y="84" textAnchor="middle" className="fill-slate-900 dark:fill-slate-100 text-[13px] font-semibold">
-          {isZh ? '語意角色與泳道分類' : 'Semantic Swimlanes'}
+        <text x="105" y="76" textAnchor="middle" className="fill-slate-900 dark:fill-slate-100 text-[13px] font-semibold">
+          {isZh ? '五層語意泳道分類' : '5-Band Swimlanes'}
         </text>
-        <text x="28" y="114" className="fill-slate-600 dark:fill-slate-300 text-[11px]">
+        <text x="28" y="106" className="fill-slate-600 dark:text-slate-300 text-[11px]">
           {isZh ? '• 上層 -1：逾時 / 對帳 / 診斷' : '• Band -1: Timeout / Query'}
         </text>
-        <text x="28" y="136" className="fill-slate-600 dark:fill-slate-300 text-[11px]">
+        <text x="28" y="128" className="fill-slate-600 dark:text-slate-300 text-[11px]">
           {isZh ? '• 主幹  0：正向主流程置中' : '• Band  0: 0px Happy Spine'}
         </text>
-        <text x="28" y="158" className="fill-slate-600 dark:fill-slate-300 text-[11px]">
+        <text x="28" y="150" className="fill-slate-600 dark:text-slate-300 text-[11px]">
           {isZh ? '• 下層 +1：配對補償與拒單' : '• Band +1: Compensate / Reject'}
         </text>
-        <text x="28" y="180" className="fill-slate-600 dark:fill-slate-300 text-[11px]">
+        <text x="28" y="172" className="fill-slate-600 dark:text-slate-300 text-[11px]">
           {isZh ? '• 底層 +2/+3：回滾鏈與告警' : '• Band +2/+3: Rollback & Alert'}
         </text>
 
-        <line x1="196" y1="120" x2="220" y2="120" className="stroke-blue-600 dark:stroke-blue-400" strokeWidth="1.75" markerEnd="url(#lay-arrow)" />
+        <line x1="196" y1="116" x2="220" y2="116" className="stroke-blue-600 dark:stroke-blue-400" strokeWidth="1.75" markerEnd="url(#lay-arrow)" />
 
         {/* Stage 2 */}
-        <rect x="226" y="34" width="182" height="172" rx="10" className="fill-white dark:fill-slate-900 stroke-blue-500 dark:stroke-blue-400" strokeWidth="1.5" />
-        <text x="317" y="62" textAnchor="middle" className="fill-blue-700 dark:fill-blue-400 text-[11px] font-mono font-semibold">
-          STAGE 2 · LAYER
+        <rect x="226" y="28" width="182" height="176" rx="10" className="fill-white dark:fill-slate-900 stroke-blue-500 dark:stroke-blue-400" strokeWidth="1.5" />
+        <text x="317" y="54" textAnchor="middle" className="fill-blue-700 dark:fill-blue-400 text-[11px] font-mono font-semibold">
+          STAGE 2 · DAG + AI
         </text>
-        <text x="317" y="84" textAnchor="middle" className="fill-slate-900 dark:fill-slate-100 text-[13px] font-semibold">
-          {isZh ? '最長路徑分欄與間距' : 'Longest-Path Columns'}
+        <text x="317" y="76" textAnchor="middle" className="fill-slate-900 dark:fill-slate-100 text-[13px] font-semibold">
+          {isZh ? '最長路徑分欄 / AI 偏好' : 'DAG Columns / AI Presets'}
         </text>
-        <text x="240" y="114" className="fill-slate-600 dark:fill-slate-300 text-[11px]">
-          {isZh ? '• Kahn DAG 嚴格順向展開' : '• Strict DAG Left-to-Right'}
+        <text x="240" y="106" className="fill-slate-600 dark:text-slate-300 text-[11px]">
+          {isZh ? '• 橫向 / 精簡 / 縱向三模式' : '• Horiz / Compact / Vertical'}
         </text>
-        <text x="240" y="136" className="fill-slate-600 dark:fill-slate-300 text-[11px]">
+        <text x="240" y="128" className="fill-slate-600 dark:text-slate-300 text-[11px]">
           {isZh ? '• Succeed 恆定置於最末端' : '• Succeed Strictly Rightmost'}
         </text>
-        <text x="240" y="158" className="fill-slate-600 dark:fill-slate-300 text-[11px]">
-          {isZh ? '• 補償任務垂直對齊原任務' : '• Plumb-Aligned Compensate'}
+        <text x="240" y="150" className="fill-slate-600 dark:text-slate-300 text-[11px]">
+          {isZh ? '• MiniMax M3.1-Flash / M3' : '• MiniMax M3.1-Flash / M3'}
         </text>
-        <text x="240" y="180" className="fill-slate-600 dark:fill-slate-300 text-[11px]">
-          {isZh ? '• 依 SpEL 標籤動態調距' : '• SpEL Label-Aware Gaps'}
+        <text x="240" y="172" className="fill-slate-600 dark:text-slate-300 text-[11px]">
+          {isZh ? '• 個人偏好預設集與連線診斷' : '• Saved Presets & Diagnostics'}
         </text>
 
-        <line x1="408" y1="120" x2="432" y2="120" className="stroke-blue-600 dark:stroke-blue-400" strokeWidth="1.75" markerEnd="url(#lay-arrow)" />
+        <line x1="408" y1="116" x2="432" y2="116" className="stroke-blue-600 dark:stroke-blue-400" strokeWidth="1.75" markerEnd="url(#lay-arrow)" />
 
         {/* Stage 3 */}
-        <rect x="438" y="34" width="182" height="172" rx="10" className="fill-white dark:fill-slate-900 stroke-amber-500 dark:stroke-amber-400" strokeWidth="1.5" />
-        <text x="529" y="62" textAnchor="middle" className="fill-amber-700 dark:fill-amber-400 text-[11px] font-mono font-semibold">
+        <rect x="438" y="28" width="182" height="176" rx="10" className="fill-white dark:fill-slate-900 stroke-amber-500 dark:stroke-amber-400" strokeWidth="1.5" />
+        <text x="529" y="54" textAnchor="middle" className="fill-amber-700 dark:fill-amber-400 text-[11px] font-mono font-semibold">
           STAGE 3 · ROUTE
         </text>
-        <text x="529" y="84" textAnchor="middle" className="fill-slate-900 dark:fill-slate-100 text-[13px] font-semibold">
+        <text x="529" y="76" textAnchor="middle" className="fill-slate-900 dark:fill-slate-100 text-[13px] font-semibold">
           {isZh ? '360° 錨點與通道繞道' : '360° Catch & Corridors'}
         </text>
-        <text x="452" y="114" className="fill-slate-600 dark:fill-slate-300 text-[11px]">
+        <text x="452" y="106" className="fill-slate-600 dark:text-slate-300 text-[11px]">
           {isZh ? '• Catch 四邊動態追蹤目標' : '• 4-Border Auto Catch Tracking'}
         </text>
-        <text x="452" y="136" className="fill-slate-600 dark:fill-slate-300 text-[11px]">
+        <text x="452" y="128" className="fill-slate-600 dark:text-slate-300 text-[11px]">
           {isZh ? '• 可拖曳釘選 sourceAnchor' : '• Draggable Pinned Anchor'}
         </text>
-        <text x="452" y="158" className="fill-slate-600 dark:fill-slate-300 text-[11px]">
+        <text x="452" y="150" className="fill-slate-600 dark:text-slate-300 text-[11px]">
           {isZh ? '• 同起終點平行弧線分離' : '• Parallel Transition/Catch'}
         </text>
-        <text x="452" y="180" className="fill-slate-600 dark:fill-slate-300 text-[11px]">
-          {isZh ? '• 長距跨欄圓角通道匯流排' : '• Rounded Corridor Bus (0 Hits)'}
+        <text x="452" y="172" className="fill-slate-600 dark:text-slate-300 text-[11px]">
+          {isZh ? '• 10px 平行圓角通道匯流排' : '• 10px Rounded Corridor Bus'}
         </text>
 
-        <line x1="620" y1="120" x2="644" y2="120" className="stroke-blue-600 dark:stroke-blue-400" strokeWidth="1.75" markerEnd="url(#lay-arrow)" />
+        <line x1="620" y1="116" x2="644" y2="116" className="stroke-blue-600 dark:stroke-blue-400" strokeWidth="1.75" markerEnd="url(#lay-arrow)" />
 
         {/* Stage 4 */}
-        <rect x="650" y="34" width="176" height="172" rx="10" className="fill-emerald-50/70 dark:fill-emerald-950/30 stroke-emerald-600 dark:stroke-emerald-500" strokeWidth="1.75" />
-        <text x="738" y="62" textAnchor="middle" className="fill-emerald-700 dark:fill-emerald-400 text-[11px] font-mono font-semibold">
+        <rect x="650" y="28" width="176" height="176" rx="10" className="fill-emerald-50/70 dark:fill-emerald-950/30 stroke-emerald-600 dark:stroke-emerald-500" strokeWidth="1.75" />
+        <text x="738" y="54" textAnchor="middle" className="fill-emerald-700 dark:fill-emerald-400 text-[11px] font-mono font-semibold">
           STAGE 4 · VERIFY
         </text>
-        <text x="738" y="84" textAnchor="middle" className="fill-slate-900 dark:fill-slate-100 text-[13px] font-semibold">
-          {isZh ? '零重疊品質保證' : 'Zero-Collision Output'}
+        <text x="738" y="76" textAnchor="middle" className="fill-slate-900 dark:fill-slate-100 text-[13px] font-semibold">
+          {isZh ? '零重疊精修輸出' : 'Zero-Collision Output'}
         </text>
-        <text x="664" y="114" className="fill-slate-700 dark:fill-slate-200 text-[11px]">
+        <text x="664" y="106" className="fill-slate-700 dark:text-slate-200 text-[11px]">
           {isZh ? '✓ 0 節點重疊' : '✓ 0 Node Overlaps'}
         </text>
-        <text x="664" y="136" className="fill-slate-700 dark:fill-slate-200 text-[11px]">
+        <text x="664" y="128" className="fill-slate-700 dark:text-slate-200 text-[11px]">
           {isZh ? '✓ 0 連線穿過無關節點' : '✓ 0 Routed Node Hits'}
         </text>
-        <text x="664" y="158" className="fill-slate-700 dark:fill-slate-200 text-[11px]">
-          {isZh ? '✓ 0 標籤互相或節點遮擋' : '✓ 0 Label Collisions'}
+        <text x="664" y="150" className="fill-slate-700 dark:text-slate-200 text-[11px]">
+          {isZh ? '✓ 寫入 .layout.* 側車檔' : '✓ Syncs .layout.* Sidecar'}
         </text>
-        <text x="664" y="180" className="fill-slate-700 dark:fill-slate-200 text-[11px]">
-          {isZh ? '✓ 15%–200% 適應大型畫布' : '✓ 15%–200% Fit View'}
+        <text x="664" y="172" className="fill-slate-700 dark:text-slate-200 text-[11px]">
+          {isZh ? '✓ 支援 SVG / PNG 2x・3x' : '✓ Ready for SVG / PNG 2x-3x'}
         </text>
       </svg>
     );
@@ -171,16 +344,7 @@ export default function ArchitectureDiagram({
           </marker>
         </defs>
 
-        {/* Stage 1: Input YAML */}
-        <rect
-          x="16"
-          y="70"
-          width="156"
-          height="96"
-          rx="10"
-          className="fill-white dark:fill-slate-900 stroke-slate-300 dark:stroke-slate-700"
-          strokeWidth="1.5"
-        />
+        <rect x="16" y="70" width="156" height="96" rx="10" className="fill-white dark:fill-slate-900 stroke-slate-300 dark:stroke-slate-700" strokeWidth="1.5" />
         <text x="94" y="102" textAnchor="middle" className="fill-blue-700 dark:fill-blue-400 text-[11px] font-mono font-semibold">
           .saga.yaml
         </text>
@@ -191,33 +355,10 @@ export default function ArchitectureDiagram({
           # Header / Inline / Block
         </text>
 
-        {/* Split arrows */}
-        <path
-          d="M 172 102 C 204 102 204 54 236 54"
-          fill="none"
-          className="stroke-blue-600 dark:stroke-blue-400"
-          strokeWidth="1.75"
-          markerEnd="url(#doc-arrow-blue)"
-        />
-        <path
-          d="M 172 134 C 204 134 204 182 236 182"
-          fill="none"
-          className="stroke-slate-400 dark:stroke-slate-500"
-          strokeWidth="1.75"
-          strokeDasharray="5 4"
-          markerEnd="url(#doc-arrow)"
-        />
+        <path d="M 172 102 C 204 102 204 54 236 54" fill="none" className="stroke-blue-600 dark:stroke-blue-400" strokeWidth="1.75" markerEnd="url(#doc-arrow-blue)" />
+        <path d="M 172 134 C 204 134 204 182 236 182" fill="none" className="stroke-slate-400 dark:stroke-slate-500" strokeWidth="1.75" strokeDasharray="5 4" markerEnd="url(#doc-arrow)" />
 
-        {/* Stage 2A: Visual SagaGraph */}
-        <rect
-          x="244"
-          y="18"
-          width="176"
-          height="76"
-          rx="10"
-          className="fill-blue-50/70 dark:fill-blue-950/40 stroke-blue-500 dark:stroke-blue-500/70"
-          strokeWidth="1.5"
-        />
+        <rect x="244" y="18" width="176" height="76" rx="10" className="fill-blue-50/70 dark:fill-blue-950/40 stroke-blue-500 dark:stroke-blue-500/70" strokeWidth="1.5" />
         <text x="332" y="46" textAnchor="middle" className="fill-blue-700 dark:fill-blue-300 text-[12px] font-semibold">
           {isZh ? '視覺化畫布模型 (SagaGraph)' : 'Visual Graph (SagaGraph)'}
         </text>
@@ -225,50 +366,18 @@ export default function ArchitectureDiagram({
           {isZh ? '拖曳座標 · 修改屬性 · 重命名' : 'Drag · Edit Props · Rename'}
         </text>
 
-        {/* Stage 2B: YAML AST Snapshot */}
-        <rect
-          x="244"
-          y="144"
-          width="176"
-          height="76"
-          rx="10"
-          className="fill-slate-50 dark:fill-slate-800/80 stroke-slate-300 dark:stroke-slate-600"
-          strokeWidth="1.5"
-        />
+        <rect x="244" y="144" width="176" height="76" rx="10" className="fill-slate-50 dark:fill-slate-800/80 stroke-slate-300 dark:stroke-slate-600" strokeWidth="1.5" />
         <text x="332" y="172" textAnchor="middle" className="fill-slate-900 dark:fill-slate-100 text-[12px] font-semibold">
-          {isZh ? 'YAML v2 Document AST' : 'YAML v2 Document AST'}
+          {isZh ? '雙檔 YAML v2 AST' : 'Dual YAML v2 AST'}
         </text>
-        <text x="332" y="194" textAnchor="middle" className="fill-slate-500 dark:fill-slate-400 text-[11px] font-mono">
-          yamlTemplate + commentBefore
+        <text x="332" y="194" textAnchor="middle" className="fill-slate-500 dark:fill-slate-400 text-[10.5px] font-mono">
+          yamlTemplate + layoutTemplate
         </text>
 
-        {/* Converge arrows */}
-        <path
-          d="M 420 56 C 452 56 452 104 484 104"
-          fill="none"
-          className="stroke-blue-600 dark:stroke-blue-400"
-          strokeWidth="1.75"
-          markerEnd="url(#doc-arrow-blue)"
-        />
-        <path
-          d="M 420 182 C 452 182 452 132 484 132"
-          fill="none"
-          className="stroke-slate-400 dark:stroke-slate-500"
-          strokeWidth="1.75"
-          strokeDasharray="5 4"
-          markerEnd="url(#doc-arrow)"
-        />
+        <path d="M 420 56 C 452 56 452 104 484 104" fill="none" className="stroke-blue-600 dark:stroke-blue-400" strokeWidth="1.75" markerEnd="url(#doc-arrow-blue)" />
+        <path d="M 420 182 C 452 182 452 132 484 132" fill="none" className="stroke-slate-400 dark:stroke-slate-500" strokeWidth="1.75" strokeDasharray="5 4" markerEnd="url(#doc-arrow)" />
 
-        {/* Stage 3: AST Reconciler */}
-        <rect
-          x="492"
-          y="70"
-          width="156"
-          height="96"
-          rx="10"
-          className="fill-white dark:fill-slate-900 stroke-emerald-600 dark:stroke-emerald-500"
-          strokeWidth="1.75"
-        />
+        <rect x="492" y="70" width="156" height="96" rx="10" className="fill-white dark:fill-slate-900 stroke-emerald-600 dark:stroke-emerald-500" strokeWidth="1.75" />
         <text x="570" y="102" textAnchor="middle" className="fill-emerald-700 dark:fill-emerald-400 text-[11px] font-mono font-semibold">
           AST Reconciler
         </text>
@@ -279,35 +388,17 @@ export default function ArchitectureDiagram({
           {isZh ? '僅更新異動節點與屬性' : 'Preserves keys & order'}
         </text>
 
-        {/* Output arrow */}
-        <line
-          x1="648"
-          y1="118"
-          x2="682"
-          y2="118"
-          className="stroke-blue-600 dark:stroke-blue-400"
-          strokeWidth="1.75"
-          markerEnd="url(#doc-arrow-blue)"
-        />
+        <line x1="648" y1="118" x2="682" y2="118" className="stroke-blue-600 dark:stroke-blue-400" strokeWidth="1.75" markerEnd="url(#doc-arrow-blue)" />
 
-        {/* Stage 4: Output YAML */}
-        <rect
-          x="690"
-          y="70"
-          width="134"
-          height="96"
-          rx="10"
-          className="fill-emerald-50/70 dark:fill-emerald-950/40 stroke-emerald-600 dark:stroke-emerald-500/80"
-          strokeWidth="1.5"
-        />
-        <text x="757" y="104" textAnchor="middle" className="fill-emerald-700 dark:fill-emerald-300 text-[12px] font-semibold">
-          {isZh ? '無損輸出 YAML' : 'Lossless YAML'}
+        <rect x="690" y="70" width="134" height="96" rx="10" className="fill-emerald-50/70 dark:fill-emerald-950/40 stroke-emerald-600 dark:stroke-emerald-500/80" strokeWidth="1.5" />
+        <text x="757" y="102" textAnchor="middle" className="fill-emerald-700 dark:fill-emerald-300 text-[12px] font-semibold">
+          {isZh ? '雙檔無損輸出' : 'Lossless Split Pair'}
         </text>
-        <text x="757" y="126" textAnchor="middle" className="fill-slate-600 dark:fill-slate-300 text-[11px]">
+        <text x="757" y="124" textAnchor="middle" className="fill-slate-600 dark:fill-slate-300 text-[11px]">
           {isZh ? '100% 保留 # 註解' : '100% # Comments'}
         </text>
-        <text x="757" y="146" textAnchor="middle" className="fill-slate-500 dark:fill-slate-400 text-[11px] font-mono">
-          Git Diff Friendly
+        <text x="757" y="146" textAnchor="middle" className="fill-slate-500 dark:fill-slate-400 text-[10px] font-mono">
+          .yaml + .layout.yaml
         </text>
       </svg>
     );
@@ -339,31 +430,14 @@ export default function ArchitectureDiagram({
           </marker>
         </defs>
 
-        {/* Level 1 */}
-        <rect
-          x="20"
-          y="30"
-          width="224"
-          height="136"
-          rx="10"
-          className="fill-white dark:fill-slate-900 stroke-slate-300 dark:stroke-slate-700"
-          strokeWidth="1.5"
-        />
+        <rect x="20" y="30" width="224" height="136" rx="10" className="fill-white dark:fill-slate-900 stroke-slate-300 dark:stroke-slate-700" strokeWidth="1.5" />
         <text x="36" y="54" className="fill-slate-500 dark:fill-slate-400 text-[11px] font-mono">
           LEVEL 1 · ROOT
         </text>
         <text x="36" y="76" className="fill-slate-900 dark:fill-slate-100 text-[14px] font-semibold font-mono">
           orderFulfillmentSaga
         </text>
-        <rect
-          x="36"
-          y="92"
-          width="192"
-          height="34"
-          rx="6"
-          className="fill-sky-50 dark:fill-sky-950/60 stroke-sky-600 dark:stroke-sky-400"
-          strokeWidth="1.25"
-        />
+        <rect x="36" y="92" width="192" height="34" rx="6" className="fill-sky-50 dark:fill-sky-950/60 stroke-sky-600 dark:stroke-sky-400" strokeWidth="1.25" />
         <text x="132" y="113" textAnchor="middle" className="fill-sky-800 dark:fill-sky-200 text-[11px] font-mono font-semibold">
           PaymentSubMachine
         </text>
@@ -371,45 +445,19 @@ export default function ArchitectureDiagram({
           {isZh ? '獨立歷史堆疊 #1 · 雙擊進入' : 'Isolated History #1 · Double-click'}
         </text>
 
-        {/* Arrow L1 -> L2 */}
-        <line
-          x1="244"
-          y1="108"
-          x2="296"
-          y2="108"
-          className="stroke-sky-600 dark:stroke-sky-400"
-          strokeWidth="2"
-          markerEnd="url(#sub-arrow)"
-        />
+        <line x1="244" y1="108" x2="296" y2="108" className="stroke-sky-600 dark:stroke-sky-400" strokeWidth="2" markerEnd="url(#sub-arrow)" />
         <text x="270" y="96" textAnchor="middle" className="fill-sky-700 dark:fill-sky-300 text-[10px] font-mono">
           dblclick
         </text>
 
-        {/* Level 2 */}
-        <rect
-          x="306"
-          y="30"
-          width="234"
-          height="136"
-          rx="10"
-          className="fill-white dark:fill-slate-900 stroke-sky-500 dark:stroke-sky-500/80"
-          strokeWidth="1.75"
-        />
+        <rect x="306" y="30" width="234" height="136" rx="10" className="fill-white dark:fill-slate-900 stroke-sky-500 dark:stroke-sky-500/80" strokeWidth="1.75" />
         <text x="322" y="54" className="fill-sky-700 dark:fill-sky-400 text-[11px] font-mono">
           LEVEL 2 · SUB-MACHINE
         </text>
         <text x="322" y="76" className="fill-slate-900 dark:fill-slate-100 text-[13px] font-semibold font-mono">
           paymentSettlementSubSaga
         </text>
-        <rect
-          x="322"
-          y="92"
-          width="202"
-          height="34"
-          rx="6"
-          className="fill-sky-50 dark:fill-sky-950/60 stroke-sky-600 dark:stroke-sky-400"
-          strokeWidth="1.25"
-        />
+        <rect x="322" y="92" width="202" height="34" rx="6" className="fill-sky-50 dark:fill-sky-950/60 stroke-sky-600 dark:stroke-sky-400" strokeWidth="1.25" />
         <text x="423" y="113" textAnchor="middle" className="fill-sky-800 dark:fill-sky-200 text-[11px] font-mono font-semibold">
           FraudSubCheck
         </text>
@@ -417,30 +465,12 @@ export default function ArchitectureDiagram({
           {isZh ? '獨立歷史堆疊 #2 · Alt+← 返回' : 'Isolated History #2 · Alt+Left'}
         </text>
 
-        {/* Arrow L2 -> L3 */}
-        <line
-          x1="540"
-          y1="108"
-          x2="592"
-          y2="108"
-          className="stroke-sky-600 dark:stroke-sky-400"
-          strokeWidth="2"
-          markerEnd="url(#sub-arrow)"
-        />
+        <line x1="540" y1="108" x2="592" y2="108" className="stroke-sky-600 dark:stroke-sky-400" strokeWidth="2" markerEnd="url(#sub-arrow)" />
         <text x="566" y="96" textAnchor="middle" className="fill-sky-700 dark:fill-sky-300 text-[10px] font-mono">
           dblclick
         </text>
 
-        {/* Level 3 */}
-        <rect
-          x="602"
-          y="30"
-          width="218"
-          height="136"
-          rx="10"
-          className="fill-white dark:fill-slate-900 stroke-slate-300 dark:stroke-slate-700"
-          strokeWidth="1.5"
-        />
+        <rect x="602" y="30" width="218" height="136" rx="10" className="fill-white dark:fill-slate-900 stroke-slate-300 dark:stroke-slate-700" strokeWidth="1.5" />
         <text x="618" y="54" className="fill-slate-500 dark:fill-slate-400 text-[11px] font-mono">
           LEVEL 3 · LEAF MACHINE
         </text>
@@ -454,20 +484,11 @@ export default function ArchitectureDiagram({
           {isZh ? '獨立歷史堆疊 #3 · 遞迴模擬' : 'Isolated History #3 · Recursive Sim'}
         </text>
 
-        {/* Bottom Guard Bar */}
-        <rect
-          x="20"
-          y="188"
-          width="800"
-          height="42"
-          rx="8"
-          className="fill-slate-50 dark:fill-slate-800/70 stroke-slate-200 dark:stroke-slate-700"
-          strokeWidth="1"
-        />
+        <rect x="20" y="188" width="800" height="42" rx="8" className="fill-slate-50 dark:fill-slate-800/70 stroke-slate-200 dark:stroke-slate-700" strokeWidth="1" />
         <text x="420" y="213" textAnchor="middle" className="fill-slate-700 dark:fill-slate-200 text-[12px] font-medium">
           {isZh
-            ? '安全防護：循環參考自動阻斷（A → B → A） · 缺失子流程自動鷹架建立 · 麵包屑點擊即還原父節點選取狀態'
-            : 'Safety Guards: Circular reference blocker (A -> B -> A) · Auto-scaffolding for new sub-machines · Selection restoration on return'}
+            ? '安全防護：循環參考阻斷（A → B → A） · 自動鷹架建立 · 麵包屑還原父節點選取 · 父子專案自動拆分打包 (.zip)'
+            : 'Safety Guards: Circular reference blocker (A -> B -> A) · Auto-scaffolding · Parent selection restore · Auto-split project bundle (.zip)'}
         </text>
       </svg>
     );
@@ -497,7 +518,6 @@ export default function ArchitectureDiagram({
           </marker>
         </defs>
 
-        {/* Forward row */}
         <circle cx="48" cy="64" r="20" className="fill-emerald-50 dark:fill-emerald-950/60 stroke-emerald-600 dark:stroke-emerald-400" strokeWidth="2" />
         <text x="48" y="68" textAnchor="middle" className="fill-emerald-700 dark:fill-emerald-300 text-[11px] font-semibold">Start</text>
 
@@ -517,38 +537,25 @@ export default function ArchitectureDiagram({
         <circle cx="614" cy="64" r="20" className="fill-slate-50 dark:fill-slate-800 stroke-slate-300 dark:stroke-slate-600" strokeWidth="1.5" />
         <text x="614" y="68" textAnchor="middle" className="fill-slate-400 text-[10px] font-mono">Succeed</text>
 
-        {/* Exception Catch curve to CompensationTrigger */}
-        <path
-          d="M 429 94 L 429 144"
-          fill="none"
-          className="stroke-amber-600 dark:stroke-amber-400"
-          strokeWidth="2"
-          strokeDasharray="4 3"
-          markerEnd="url(#life-amber)"
-        />
-        <text x="492" y="124" className="fill-amber-700 dark:fill-amber-300 text-[11px] font-mono">Catch: Throwable</text>
+        <path d="M 429 94 L 429 144" fill="none" className="stroke-amber-600 dark:stroke-amber-400" strokeWidth="2" strokeDasharray="4 3" markerEnd="url(#life-amber)" />
+        <text x="442" y="124" className="fill-amber-700 dark:fill-amber-300 text-[11px] font-mono">Catch: Throwable</text>
 
-        {/* CompensationTrigger */}
         <rect x="346" y="152" width="166" height="58" rx="8" className="fill-indigo-50/70 dark:fill-indigo-950/50 stroke-indigo-600 dark:stroke-indigo-400" strokeWidth="1.75" />
         <text x="429" y="176" textAnchor="middle" className="fill-indigo-800 dark:fill-indigo-200 text-[12px] font-semibold font-mono">CompensationTrigger</text>
         <text x="429" y="196" textAnchor="middle" className="fill-indigo-700 dark:fill-indigo-300 text-[11px]">{isZh ? '啟動 LIFO 反向回滾' : 'Trigger LIFO Rollback'}</text>
 
-        {/* LIFO rollback arrow to CompensateReduceInventory */}
         <line x1="346" y1="181" x2="294" y2="181" className="stroke-indigo-600 dark:stroke-indigo-400" strokeWidth="2" strokeDasharray="6 4" markerEnd="url(#life-indigo)" />
 
         <rect x="120" y="152" width="166" height="58" rx="8" className="fill-white dark:fill-slate-900 stroke-indigo-500 dark:stroke-indigo-400" strokeWidth="1.5" strokeDasharray="5 3" />
         <text x="203" y="176" textAnchor="middle" className="fill-slate-900 dark:fill-slate-100 text-[11px] font-semibold font-mono">CompensateInventory</text>
         <text x="203" y="196" textAnchor="middle" className="fill-indigo-700 dark:fill-indigo-300 text-[11px]">{isZh ? '已成功回補庫存' : 'Inventory Restored'}</text>
 
-        {/* CompensateState vertical dashed link */}
         <line x1="203" y1="94" x2="203" y2="144" className="stroke-indigo-400 dark:stroke-indigo-500" strokeWidth="1.5" strokeDasharray="4 4" markerEnd="url(#life-indigo)" />
 
-        {/* Fail end */}
         <line x1="512" y1="181" x2="584" y2="181" className="stroke-red-500 dark:stroke-red-400" strokeWidth="1.75" />
         <circle cx="614" cy="181" r="22" className="fill-red-50 dark:fill-red-950/50 stroke-red-600 dark:stroke-red-400" strokeWidth="2" />
         <text x="614" y="185" textAnchor="middle" className="fill-red-700 dark:fill-red-300 text-[11px] font-semibold">Fail</text>
 
-        {/* Legend box on right */}
         <rect x="668" y="34" width="154" height="176" rx="10" className="fill-slate-50 dark:fill-slate-800/70 stroke-slate-200 dark:stroke-slate-700" strokeWidth="1" />
         <text x="684" y="60" className="fill-slate-900 dark:fill-slate-100 text-[12px] font-semibold">{isZh ? '執行結果狀態' : 'Outcome States'}</text>
         <text x="684" y="88" className="fill-emerald-700 dark:fill-emerald-400 text-[11px] font-mono">SU · {isZh ? '成功提交' : 'Success'}</text>
@@ -559,16 +566,16 @@ export default function ArchitectureDiagram({
     );
   }
 
-  // vscode-bridge
+  // vscode-bridge: Redesigned to match the actual offline .vsix Local HTTP Server + Status Bar + Custom Editor architecture
   return (
     <svg
-      viewBox="0 0 840 250"
+      viewBox="0 0 840 264"
       className="w-full h-auto block text-slate-800 dark:text-slate-100"
       role="img"
       aria-label={
         isZh
-          ? 'VS Code Web 與桌面版雙環境 Webview Bridge 架構圖'
-          : 'VS Code Web and Desktop dual-runtime Webview Bridge diagram'
+          ? 'VS Code 離線本地 HTTP 伺服器與 Custom Editor 雙向同步架構圖'
+          : 'VS Code offline local HTTP server and Custom Editor bidirectional sync diagram'
       }
     >
       <defs>
@@ -580,81 +587,89 @@ export default function ArchitectureDiagram({
         </marker>
       </defs>
 
-      {/* Left: VS Code Host */}
-      <rect x="16" y="24" width="230" height="202" rx="10" className="fill-white dark:fill-slate-900 stroke-blue-500 dark:stroke-blue-500/80" strokeWidth="1.75" />
-      <text x="32" y="50" className="fill-blue-700 dark:fill-blue-400 text-[11px] font-mono font-semibold">
-        VS CODE WEB / DESKTOP HOST
+      {/* Left: VS Code Extension Host */}
+      <rect x="14" y="20" width="234" height="176" rx="10" className="fill-white dark:fill-slate-900 stroke-blue-500 dark:stroke-blue-500/80" strokeWidth="1.75" />
+      <text x="30" y="46" className="fill-blue-700 dark:fill-blue-400 text-[10.5px] font-mono font-semibold">
+        VS CODE EXTENSION HOST (.VSIX)
       </text>
-      <text x="32" y="72" className="fill-slate-900 dark:fill-slate-100 text-[13px] font-semibold">
-        dist/web/extension.js
+      <text x="30" y="68" className="fill-slate-900 dark:fill-slate-100 text-[13px] font-semibold">
+        {isZh ? '內建本地 HTTP 伺服器' : 'Embedded HTTP Server'}
       </text>
-      <text x="32" y="96" className="fill-slate-600 dark:fill-slate-300 text-[11px]">
-        • CustomTextEditorProvider
+      <text x="30" y="92" className="fill-slate-600 dark:fill-slate-300 text-[11px]">
+        • 127.0.0.1:18090 ({isZh ? '自動避開佔用' : 'Auto Port'})
       </text>
-      <text x="32" y="118" className="fill-slate-600 dark:fill-slate-300 text-[11px]">
-        • vscode.workspace.fs (Zero Node)
+      <text x="30" y="114" className="fill-slate-600 dark:fill-slate-300 text-[11px]">
+        • {isZh ? '底部狀態列一鍵啟停 + Tooltip' : 'Status Bar Toggle & Tooltip'}
       </text>
-      <text x="32" y="140" className="fill-slate-600 dark:fill-slate-300 text-[11px]">
-        • DiagnosticCollection (Problems)
+      <text x="30" y="136" className="fill-slate-600 dark:fill-slate-300 text-[11px]">
+        • {isZh ? 'Keep-Alive 連線清理即時釋放' : 'Clean Keep-Alive Shutdown'}
       </text>
-      <text x="32" y="162" className="fill-slate-600 dark:fill-slate-300 text-[11px]">
-        • revealRange + Flash Decoration
+      <text x="30" y="158" className="fill-slate-600 dark:fill-slate-300 text-[11px]">
+        • {isZh ? '原生代理 /api/saga/ai-layout' : 'Native /api/saga/ai-layout'}
       </text>
-      <text x="32" y="196" className="fill-slate-500 dark:fill-slate-400 text-[10px] font-mono">
-        vscode.dev · github.dev · Desktop
-      </text>
-
-      {/* Middle: CSP Bridge */}
-      <rect x="306" y="42" width="228" height="166" rx="10" className="fill-slate-50 dark:fill-slate-800/80 stroke-slate-300 dark:stroke-slate-600" strokeWidth="1.5" />
-      <text x="420" y="68" textAnchor="middle" className="fill-slate-900 dark:fill-slate-100 text-[12px] font-semibold">
-        {isZh ? 'CSP Origin 驗證中繼層' : 'CSP & Origin Relay'}
-      </text>
-      <text x="420" y="94" textAnchor="middle" className="fill-blue-700 dark:fill-blue-300 text-[10px] font-mono">
-        host:loadDocument →
-      </text>
-      <text x="420" y="114" textAnchor="middle" className="fill-blue-700 dark:fill-blue-300 text-[10px] font-mono">
-        host:themeChanged →
-      </text>
-      <text x="420" y="142" textAnchor="middle" className="fill-emerald-700 dark:fill-emerald-400 text-[10px] font-mono">
-        ← designer:updateDocument
-      </text>
-      <text x="420" y="162" textAnchor="middle" className="fill-emerald-700 dark:fill-emerald-400 text-[10px] font-mono">
-        ← designer:revealSource
-      </text>
-      <text x="420" y="182" textAnchor="middle" className="fill-emerald-700 dark:fill-emerald-400 text-[10px] font-mono">
-        ← designer:diagnostics
+      <text x="30" y="182" className="fill-slate-500 dark:fill-slate-400 text-[10px] font-mono">
+        npm run build:vsix · 100% Offline
       </text>
 
-      {/* Arrows Host <-> Relay */}
-      <line x1="246" y1="98" x2="298" y2="98" className="stroke-blue-600 dark:stroke-blue-400" strokeWidth="1.75" markerEnd="url(#vsc-blue)" />
-      <line x1="306" y1="156" x2="254" y2="156" className="stroke-emerald-600 dark:stroke-emerald-400" strokeWidth="1.75" markerEnd="url(#vsc-emerald)" />
+      {/* Arrow Host -> Bundled Site */}
+      <line x1="248" y1="108" x2="294" y2="108" className="stroke-blue-600 dark:stroke-blue-400" strokeWidth="1.75" markerEnd="url(#vsc-blue)" />
 
-      {/* Arrows Relay <-> Designer */}
-      <line x1="534" y1="98" x2="586" y2="98" className="stroke-blue-600 dark:stroke-blue-400" strokeWidth="1.75" markerEnd="url(#vsc-blue)" />
-      <line x1="594" y1="156" x2="542" y2="156" className="stroke-emerald-600 dark:stroke-emerald-400" strokeWidth="1.75" markerEnd="url(#vsc-emerald)" />
+      {/* Center: Bundled Static Site */}
+      <rect x="302" y="20" width="224" height="176" rx="10" className="fill-slate-50 dark:fill-slate-800/80 stroke-slate-300 dark:stroke-slate-600" strokeWidth="1.5" />
+      <text x="414" y="46" textAnchor="middle" className="fill-slate-600 dark:fill-slate-300 text-[10.5px] font-mono font-semibold">
+        BUNDLED WEB APP (out/)
+      </text>
+      <text x="414" y="68" textAnchor="middle" className="fill-slate-900 dark:fill-slate-100 text-[13px] font-semibold">
+        {isZh ? '完整離線設計器網站' : 'Full Offline Designer Site'}
+      </text>
+      <text x="318" y="96" className="fill-slate-600 dark:fill-slate-300 text-[11px]">
+        • / ({isZh ? '畫布、關聯聚焦與模擬器' : 'Canvas, Spotlight & Sim'})
+      </text>
+      <text x="318" y="118" className="fill-slate-600 dark:fill-slate-300 text-[11px]">
+        • /docs ({isZh ? '10 章離線檢索文件' : '10-Chapter Offline Docs'})
+      </text>
+      <text x="318" y="140" className="fill-slate-600 dark:fill-slate-300 text-[11px]">
+        • ?embed=vscode (Webview)
+      </text>
+      <text x="318" y="162" className="fill-slate-600 dark:fill-slate-300 text-[11px]">
+        • vscode.env.asExternalUri
+      </text>
+      <text x="318" y="182" className="fill-slate-500 dark:fill-slate-400 text-[10px] font-mono">
+        WSL · Remote-SSH · Containers
+      </text>
 
-      {/* Right: Next.js Designer */}
-      <rect x="594" y="24" width="230" height="202" rx="10" className="fill-white dark:fill-slate-900 stroke-emerald-600 dark:stroke-emerald-500" strokeWidth="1.75" />
-      <text x="610" y="50" className="fill-emerald-700 dark:fill-emerald-400 text-[11px] font-mono font-semibold">
-        SEATA SAGA DESIGNER
+      {/* Split arrows to Right top & bottom */}
+      <path d="M 526 78 C 552 78 552 60 578 60" fill="none" className="stroke-blue-600 dark:stroke-blue-400" strokeWidth="1.75" markerEnd="url(#vsc-blue)" />
+      <path d="M 526 138 C 552 138 552 152 578 152" fill="none" className="stroke-emerald-600 dark:stroke-emerald-400" strokeWidth="1.75" markerEnd="url(#vsc-emerald)" />
+
+      {/* Right Top: Standalone Browser / VS Code Tab */}
+      <rect x="586" y="20" width="238" height="80" rx="10" className="fill-white dark:fill-slate-900 stroke-slate-300 dark:stroke-slate-700" strokeWidth="1.5" />
+      <text x="602" y="44" className="fill-blue-700 dark:fill-blue-400 text-[11px] font-semibold">
+        {isZh ? '外部瀏覽器 / VS Code 分頁模式' : 'External Browser / VS Code Tab'}
       </text>
-      <text x="610" y="72" className="fill-slate-900 dark:fill-slate-100 text-[13px] font-semibold">
-        ?embed=vscode
+      <text x="602" y="66" className="fill-slate-600 dark:fill-slate-300 text-[11px]">
+        {isZh ? '• 狀態列地球圖示一鍵開啟完整網站' : '• One-click Globe icon from Status Bar'}
       </text>
-      <text x="610" y="96" className="fill-slate-600 dark:fill-slate-300 text-[11px]">
-        • {isZh ? '視覺畫布 + YAML 註解保留' : 'Visual Canvas + YAML AST'}
+      <text x="602" y="86" className="fill-slate-600 dark:fill-slate-300 text-[11px]">
+        {isZh ? '• 完整檔案拖曳匯入與 PNG/SVG 匯出' : '• Full drag-drop I/O & PNG/SVG export'}
       </text>
-      <text x="610" y="118" className="fill-slate-600 dark:fill-slate-300 text-[11px]">
-        • {isZh ? '多層 SubStateMachine 鑽取' : 'Nested SubStateMachine'}
+
+      {/* Right Bottom: Custom Editor Bidirectional Sync */}
+      <rect x="586" y="112" width="238" height="84" rx="10" className="fill-emerald-50/60 dark:fill-emerald-950/35 stroke-emerald-600 dark:stroke-emerald-500" strokeWidth="1.75" />
+      <text x="602" y="136" className="fill-emerald-800 dark:fill-emerald-300 text-[11px] font-semibold">
+        CustomTextEditorProvider (*.saga.*)
       </text>
-      <text x="610" y="140" className="fill-slate-600 dark:fill-slate-300 text-[11px]">
-        • {isZh ? '窄窗自動收合左側節點庫' : 'Smart Narrow-Pane Collapse'}
+      <text x="602" y="158" className="fill-slate-700 dark:fill-slate-200 text-[11px]">
+        {isZh ? '• 雙向游標同步 + 同目錄 *.layout.* 監聽' : '• Cursor sync + sibling *.layout.* watch'}
       </text>
-      <text x="610" y="162" className="fill-slate-600 dark:fill-slate-300 text-[11px]">
-        • {isZh ? '即時拓樸驗證與補償模擬' : 'Live Validator & Simulator'}
+      <text x="602" y="178" className="fill-slate-700 dark:fill-slate-200 text-[11px]">
+        {isZh ? '• Problems 診斷、CodeLens 與 Schema' : '• Problems diagnostics, CodeLens & Schema'}
       </text>
-      <text x="610" y="196" className="fill-slate-500 dark:fill-slate-400 text-[10px] font-mono">
-        HTTPS / localhost Only
+
+      {/* Bottom Protocol Summary */}
+      <rect x="14" y="212" width="810" height="38" rx="8" className="fill-slate-50 dark:fill-slate-800/70 stroke-slate-200 dark:stroke-slate-700" strokeWidth="1" />
+      <text x="419" y="235" textAnchor="middle" className="fill-slate-700 dark:fill-slate-200 text-[11px] font-mono">
+        host:loadDocument · host:cursorChanged ↔ designer:updateDocument · designer:revealSource · designer:diagnostics
       </text>
     </svg>
   );

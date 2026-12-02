@@ -66,6 +66,13 @@ import {
 } from '@/lib/saga/batchImport';
 import { runSagaSimulation } from '@/lib/saga/simulator';
 import { Locale, UI_COPY } from '@/lib/saga/i18n';
+import {
+  parseDesignerLaunchParams,
+  readStoredDarkMode,
+  readStoredLocale,
+  writeStoredDarkMode,
+  writeStoredLocale,
+} from '@/lib/saga/uiPrefs';
 import { AiLayoutStyle, formatAiLayoutDuration } from '@/lib/saga/aiLayout';
 import {
   locateSelectionInSource,
@@ -328,7 +335,18 @@ export default function DesignerApp() {
     cursorSyncEnabled: true,
   });
 
-  // Restore saved Split View width and Relation Spotlight preferences after hydration
+  // Simulation state
+  const [simInputText, setSimInputText] = useState<string>(() =>
+    JSON.stringify(initialTemplate.defaultInputContext, null, 2)
+  );
+  const [simInputError, setSimInputError] = useState<string | null>(null);
+  const [simOverrides, setSimOverrides] = useState<
+    Record<string, NodeSimulationOverride>
+  >({});
+  const [simResult, setSimResult] = useState<SimulationResult | null>(null);
+  const [activeSimStepIdx, setActiveSimStepIdx] = useState<number | null>(null);
+
+  // Restore saved Split View width, Relation Spotlight, shared Locale/Theme, and /docs launch params after hydration
   useEffect(() => {
     let cancelled = false;
     const rafId = requestAnimationFrame(() => {
@@ -359,6 +377,53 @@ export default function DesignerApp() {
         if (savedRelFlow === '0') {
           setRelationFlowAnimated(false);
         }
+
+        // Restore shared Locale & Dark Mode preferences (unless overridden by VS Code embed params)
+        const initialEmbed = parseInitialEmbedParams();
+        if (!initialEmbed.locale) {
+          const storedLocale = readStoredLocale();
+          if (storedLocale) {
+            setLocale(storedLocale);
+          }
+        }
+        if (!initialEmbed.theme) {
+          const storedDark = readStoredDarkMode();
+          if (storedDark !== null) {
+            setDarkMode(storedDark);
+          }
+        }
+
+        // Handle safe ?template=...&view=... launch links from /docs (ignored in embedded IDE mode)
+        const searchStr = window.location.search;
+        const isEmbeddedLaunch = new URLSearchParams(searchStr).has('embed');
+        if (!isEmbeddedLaunch) {
+          const allowedIds = new Set(SAGA_TEMPLATES.map((tpl) => tpl.id));
+          const launch = parseDesignerLaunchParams(searchStr, allowedIds);
+          if (launch.templateId) {
+            const tpl = SAGA_TEMPLATES.find((item) => item.id === launch.templateId);
+            if (tpl) {
+              setSelectedTemplateId(tpl.id);
+              setWorkspace(
+                createWorkspaceFromTemplate(
+                  tpl.json,
+                  tpl.subMachines,
+                  BUILTIN_SUB_MACHINES_JSON
+                )
+              );
+              setSelectedNodeId(null);
+              setSelectedEdgeId(null);
+              setPinnedRelationAnchor(null);
+              setSimInputText(JSON.stringify(tpl.defaultInputContext, null, 2));
+              setSimOverrides({});
+              setSimResult(null);
+              setActiveSimStepIdx(null);
+              setImportedBundleSummary(null);
+            }
+          }
+          if (launch.view) {
+            setActiveView(launch.view);
+          }
+        }
       } catch {
         // Ignore storage errors in sandboxed iframes
       }
@@ -368,17 +433,6 @@ export default function DesignerApp() {
       cancelAnimationFrame(rafId);
     };
   }, []);
-
-  // Simulation state
-  const [simInputText, setSimInputText] = useState<string>(() =>
-    JSON.stringify(initialTemplate.defaultInputContext, null, 2)
-  );
-  const [simInputError, setSimInputError] = useState<string | null>(null);
-  const [simOverrides, setSimOverrides] = useState<
-    Record<string, NodeSimulationOverride>
-  >({});
-  const [simResult, setSimResult] = useState<SimulationResult | null>(null);
-  const [activeSimStepIdx, setActiveSimStepIdx] = useState<number | null>(null);
 
   // Sync dark mode class on <html>
   useEffect(() => {
@@ -2320,10 +2374,20 @@ export default function DesignerApp() {
         onToggleValidation={() => setValidationOpen((o) => !o)}
         locale={locale}
         onToggleLocale={() =>
-          setLocale((prev) => (prev === 'zh-TW' ? 'en' : 'zh-TW'))
+          setLocale((prev) => {
+            const next: Locale = prev === 'zh-TW' ? 'en' : 'zh-TW';
+            writeStoredLocale(next);
+            return next;
+          })
         }
         darkMode={darkMode}
-        onToggleDarkMode={() => setDarkMode((d) => !d)}
+        onToggleDarkMode={() =>
+          setDarkMode((d) => {
+            const next = !d;
+            writeStoredDarkMode(next);
+            return next;
+          })
+        }
         embeddedFileName={embeddedFile?.fileName ?? null}
       />
 
