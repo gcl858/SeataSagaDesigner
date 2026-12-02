@@ -1,0 +1,268 @@
+{
+  "name": "seata-saga-designer",
+  "displayName": "Apache Seata Saga State Machine Designer",
+  "description": "Self-contained offline Apache Seata Saga State Machine Designer hosted on a local VS Code port with status bar start/stop toggle, browser/tab preview, Custom Editor two-way sync, sidecar layout files, and JSON Schema support.",
+  "version": "1.0.0",
+  "publisher": "seata-saga-tools",
+  "license": "Apache-2.0",
+  "icon": "icon.png",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Visualization",
+    "Programming Languages",
+    "Other"
+  ],
+  "keywords": [
+    "seata",
+    "saga",
+    "state-machine",
+    "distributed-transaction",
+    "yaml",
+    "json",
+    "local-server"
+  ],
+  "main": "./dist/vscode-extension/src/extension.js",
+  "activationEvents": [
+    "onStartupFinished",
+    "onCustomEditor:seataSaga.visualDesigner",
+    "onCommand:seataSaga.toggleServer",
+    "onCommand:seataSaga.startServer",
+    "onCommand:seataSaga.stopServer",
+    "onCommand:seataSaga.restartServer",
+    "onCommand:seataSaga.serverMenu",
+    "onCommand:seataSaga.openInBrowser",
+    "onCommand:seataSaga.openInWebview",
+    "onCommand:seataSaga.copyServerUrl",
+    "onCommand:seataSaga.changePort",
+    "onCommand:seataSaga.showLogs",
+    "onCommand:seataSaga.openDesigner",
+    "onCommand:seataSaga.openDesignerToSide",
+    "onCommand:seataSaga.newStateMachine",
+    "workspaceContains:**/*.saga.{json,yaml,yml}",
+    "workspaceContains:**/*.statemachine.{json,yaml,yml}"
+  ],
+  "contributes": {
+    "customEditors": [
+      {
+        "viewType": "seataSaga.visualDesigner",
+        "displayName": "Seata Saga Visual Designer",
+        "selector": [
+          {
+            "filenamePattern": "*.saga.json"
+          },
+          {
+            "filenamePattern": "*.saga.yaml"
+          },
+          {
+            "filenamePattern": "*.saga.yml"
+          },
+          {
+            "filenamePattern": "*.statemachine.json"
+          },
+          {
+            "filenamePattern": "*.statemachine.yaml"
+          },
+          {
+            "filenamePattern": "*.statemachine.yml"
+          }
+        ],
+        "priority": "default"
+      },
+      {
+        "viewType": "seataSaga.visualDesigner",
+        "displayName": "Seata Saga Visual Designer",
+        "selector": [
+          {
+            "filenamePattern": "*.json"
+          },
+          {
+            "filenamePattern": "*.yaml"
+          },
+          {
+            "filenamePattern": "*.yml"
+          }
+        ],
+        "priority": "option"
+      }
+    ],
+    "commands": [
+      {
+        "command": "seataSaga.toggleServer",
+        "title": "Seata Saga: Toggle Local Server (Start / Stop)",
+        "icon": "$(radio-tower)"
+      },
+      {
+        "command": "seataSaga.startServer",
+        "title": "Seata Saga: Start Local Server",
+        "icon": "$(debug-start)"
+      },
+      {
+        "command": "seataSaga.stopServer",
+        "title": "Seata Saga: Stop Local Server",
+        "icon": "$(debug-stop)"
+      },
+      {
+        "command": "seataSaga.restartServer",
+        "title": "Seata Saga: Restart Local Server",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "seataSaga.serverMenu",
+        "title": "Seata Saga: Local Server Menu",
+        "icon": "$(menu)"
+      },
+      {
+        "command": "seataSaga.openInBrowser",
+        "title": "Seata Saga: Open Designer in Browser",
+        "icon": "$(globe)"
+      },
+      {
+        "command": "seataSaga.openInWebview",
+        "title": "Seata Saga: Open Designer in VS Code",
+        "icon": "$(preview)"
+      },
+      {
+        "command": "seataSaga.copyServerUrl",
+        "title": "Seata Saga: Copy Local Server URL",
+        "icon": "$(copy)"
+      },
+      {
+        "command": "seataSaga.changePort",
+        "title": "Seata Saga: Change Local Server Port",
+        "icon": "$(plug)"
+      },
+      {
+        "command": "seataSaga.showLogs",
+        "title": "Seata Saga: Show Server Logs",
+        "icon": "$(output)"
+      },
+      {
+        "command": "seataSaga.openDesigner",
+        "title": "Seata Saga: Open Visual Designer for Active File",
+        "icon": "$(type-hierarchy-sub)"
+      },
+      {
+        "command": "seataSaga.openDesignerToSide",
+        "title": "Seata Saga: Open Visual Designer to the Side",
+        "icon": "$(split-horizontal)"
+      },
+      {
+        "command": "seataSaga.newStateMachine",
+        "title": "Seata Saga: New State Machine (JSON / YAML)",
+        "icon": "$(new-file)"
+      }
+    ],
+    "menus": {
+      "editor/title": [
+        {
+          "command": "seataSaga.openDesignerToSide",
+          "when": "resourceExtname == .json || resourceExtname == .yaml || resourceExtname == .yml",
+          "group": "navigation"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "seataSaga.openDesigner",
+          "when": "resourceExtname == .json || resourceExtname == .yaml || resourceExtname == .yml",
+          "group": "navigation"
+        },
+        {
+          "command": "seataSaga.openDesignerToSide",
+          "when": "resourceExtname == .json || resourceExtname == .yaml || resourceExtname == .yml",
+          "group": "navigation"
+        }
+      ]
+    },
+    "jsonValidation": [
+      {
+        "fileMatch": [
+          "*.saga.json",
+          "*.statemachine.json"
+        ],
+        "url": "./schemas/seata-saga.schema.json"
+      }
+    ],
+    "snippets": [
+      {
+        "language": "yaml",
+        "path": "./snippets/seata-saga.code-snippets"
+      },
+      {
+        "language": "json",
+        "path": "./snippets/seata-saga.code-snippets"
+      }
+    ],
+    "configuration": {
+      "title": "Seata Saga Designer",
+      "properties": {
+        "seataSaga.serverPort": {
+          "type": "integer",
+          "default": 18090,
+          "minimum": 0,
+          "maximum": 65535,
+          "description": "Local HTTP port used to mount the embedded Seata Saga Designer website. Set to 0 to let the OS assign an ephemeral port automatically."
+        },
+        "seataSaga.serverHost": {
+          "type": "string",
+          "default": "127.0.0.1",
+          "description": "Bind host for the embedded Seata Saga Designer server (default 127.0.0.1 for local-only security)."
+        },
+        "seataSaga.autoStart": {
+          "type": "boolean",
+          "default": false,
+          "description": "Automatically start the embedded Seata Saga Designer local server when VS Code starts. When false, start/stop manually from the bottom status bar."
+        },
+        "seataSaga.statusBarClickAction": {
+          "type": "string",
+          "enum": [
+            "toggle",
+            "menu"
+          ],
+          "default": "toggle",
+          "description": "Action performed when clicking the bottom status bar item: 'toggle' starts/stops the server immediately, 'menu' opens a QuickPick action menu."
+        },
+        "seataSaga.defaultFormat": {
+          "type": "string",
+          "enum": [
+            "yaml",
+            "json"
+          ],
+          "default": "yaml",
+          "description": "Default state machine format when creating a new Seata Saga workflow or scaffolding a SubStateMachine."
+        },
+        "seataSaga.splitLayoutFile": {
+          "type": "boolean",
+          "default": true,
+          "description": "Persist visual canvas coordinates and Catch anchors in a sibling *.layout.yaml / *.layout.json sidecar file to keep production Saga files clean."
+        },
+        "seataSaga.syncDiagnostics": {
+          "type": "boolean",
+          "default": true,
+          "description": "Sync real-time structural validation errors and warnings to the VS Code Problems panel."
+        },
+        "seataSaga.autoScanSubMachines": {
+          "type": "boolean",
+          "default": true,
+          "description": "Automatically scan workspace *.saga.* and *.layout.* files so double-clicking a SubStateMachine node drills down across files."
+        },
+        "seataSaga.aiLayout.apiKey": {
+          "type": "string",
+          "default": "",
+          "description": "Optional MiniMax API key for AI Semantic Layout inside the embedded local server (falls back to MINIMAX_API_KEY environment variable)."
+        },
+        "seataSaga.aiLayout.baseUrl": {
+          "type": "string",
+          "default": "",
+          "description": "Optional MiniMax API base URL override (defaults to https://api.minimax.io/v1 or MINIMAX_BASE_URL)."
+        },
+        "seataSaga.aiLayout.model": {
+          "type": "string",
+          "default": "",
+          "description": "Optional MiniMax model override (defaults to MiniMax-M3.1 or MINIMAX_MODEL)."
+        }
+      }
+    }
+  }
+}

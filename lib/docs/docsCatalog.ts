@@ -496,76 +496,62 @@ States:
     index: '07',
     slug: '07-vscode-extension',
     category: 'IDE 擴充整合',
-    title: 'VS Code 瀏覽器版與桌面版擴充套件整合',
+    title: 'VS Code 離線擴充套件手動編譯（.vsix）與本地伺服器掛載',
     summary:
-      '一鍵下載免編譯、零 Node.js 依賴的通用 VS Code Web Extension，直接在 vscode.dev、github.dev、Codespaces 與桌面版 VS Code 中視覺化編輯 Saga 檔案。',
-    readTime: '6 分鐘閱讀',
-    keywords: ['VS Code', 'vscode.dev', 'github.dev', 'Web Extension', 'CustomTextEditorProvider', 'Webview Bridge'],
+      '透過 npm run build:vsix 手動編譯自包含的 .vsix 擴充套件，將完整 Seata Saga Designer 網站直接掛載於 VS Code 本地 Port，並於底部狀態列手動切換啟動／停用。',
+    readTime: '5 分鐘閱讀',
+    keywords: ['VS Code', 'VSIX', 'Local Server', 'Status Bar', 'CustomTextEditorProvider', 'Split Layout', 'Webview Bridge'],
     sections: [
       {
         id: 'download-and-install',
-        heading: '一鍵下載即用型 VS Code Web Extension',
+        heading: '手動編譯並產出 .vsix 安裝包',
         paragraphs: [
-          '點擊工作列右側的「VS Code 擴充」按鈕，即可開啟擴充套件整合視窗。系統會自動帶入目前應用程式的 Hosted Designer URL，並即時打包零 Node.js 依賴的通用擴充套件（seata-saga-vscode-web-extension.zip）。',
-          '解壓縮後的套件同時宣告 "browser": "./dist/web/extension.js" 與 "main": "./dist/web/extension.js"，全程採用 vscode.workspace.fs 與 Webview API，無須安裝任何 npm 依賴即可直接在瀏覽器版與桌面版 VS Code 執行。',
-        ],
-        figures: [
-          {
-            src: '/docs/images/07-vscode-modal-install.png',
-            alt: 'VS Code Web & Desktop 擴充套件整合彈窗顯示 URL 設定、一鍵下載與三種啟動指令的截圖',
-            caption:
-              '圖 7-1：VS Code 擴充套件整合視窗提供 Hosted URL 設定、預設格式選擇、一鍵下載 .zip 與 3 種免編譯啟動／打包指令。',
-          },
+          '在專案根目錄執行 npm run build:vsix，建置腳本會自動完成 Next.js 靜態網站輸出（BUILD_TARGET=vscode-extension）、編譯 vscode-extension/ TypeScript 原始碼，並直接封裝為符合 OPC 規範的壓縮 .vsix 安裝包（dist-vsix/seata-saga-designer-1.0.0.vsix），全程不需額外安裝 vsce 工具。',
+          '安裝完成後即可完全離線使用：擴充套件在 VS Code Extension Host 內建零依賴 Node.js HTTP 伺服器，毫秒級啟動並掛載包含設計器畫布、雙欄編輯、模擬器、說明文件 /docs 與原生 /api/saga/ai-layout 在內的完整網站功能。',
         ],
         codeBlock: {
           language: 'bash',
-          title: '三種快速啟動與安裝方式',
-          code: `# 1. 直接在瀏覽器版 VS Code 測試（免編譯、最快體驗）
-npx @vscode/test-web --browserType=chromium --extensionDevelopmentPath=./seata-saga-vscode-web
+          title: '手動編譯與安裝指令',
+          code: `# 1. 編譯完整網站與 VS Code 擴充套件，產出 dist-vsix/seata-saga-designer-1.0.0.vsix
+npm run build:vsix
 
-# 2. 載入至 vscode.dev / github.dev（啟動 CORS 靜態伺服器後於 vscode.dev 按 F1 → Developer: Install Web Extension）
-npx serve --cors ./seata-saga-vscode-web
+# 2. 僅修改擴充原始碼時快速重打包（沿用既有 out/ 靜態網站）
+npm run build:vsix:skip-web
 
-# 3. 打包成 .vsix 安裝至桌面版 VS Code 或發佈至 Visual Studio Marketplace
-cd seata-saga-vscode-web && npx @vscode/vsce package --target web && code --install-extension seata-saga-designer-1.0.0.vsix`,
+# 3. 安裝至本機 VS Code
+code --install-extension dist-vsix/seata-saga-designer-1.0.0.vsix`,
         },
       },
       {
         id: 'live-webview-bridge',
-        heading: 'VS Code Webview 實機模擬與雙檔同步協定',
+        heading: '底部狀態列手動切換啟動／停用與本地 Port 掛載',
         paragraphs: [
-          '在未安裝到 VS Code 之前，您可以直接切換至彈窗的第三個分頁「VS Code Webview 實機模擬」，立即在瀏覽器內體驗完整的 VS Code Host 雙向同步行為：左側模擬 VS Code TextDocument（支援在 .saga.yaml 純狀態機檔與 .layout.yaml 畫布座標側車檔分頁間切換）、Problems 診斷面板與即時 postMessage 訊號紀錄，右側則以真實 ?embed=vscode 模式掛載本設計器。',
-          '當您在右側視覺畫布拖曳節點或編輯屬性時，系統會透過 designer:updateDocument 同步回寫純狀態機內容至主檔、並將座標側車內容寫入同目錄 .layout.yaml；點擊任意節點時上方宿主狀態列會立即顯示 Reveal 行號範圍，代表在真實 VS Code 中已同步將並排文字編輯器捲動並閃爍高亮對應行數。',
-        ],
-        figures: [
-          {
-            src: '/docs/images/07-vscode-live-bridge.png',
-            alt: 'VS Code Webview 實機模擬分頁顯示 .saga.yaml 與 .layout.yaml 雙檔分頁、深色主題同步與 postMessage 紀錄的截圖',
-            caption:
-              '圖 7-2：內建 VS Code Webview 實機模擬介面，展示 .saga.yaml 與 .layout.yaml 雙檔配對同步、深色主題跟隨、窄窗自動收合左側節點庫與即時 Problems 診斷。',
-          },
+          '擴充啟動後會在 VS Code 底部右側狀態列顯示伺服器狀態（預設為已停用：Seata Saga: 已停用）。點擊狀態列項目即可一鍵啟動或停用本地伺服器（預設綁定 127.0.0.1:18090）；若指定 Port 已被佔用，系統會自動遞增探測可用 Port 並於狀態列即時顯示實際 Port（例如 Seata Saga :18091）。',
+          '伺服器運行時，狀態列旁會自動顯示地球圖示供一鍵於外部瀏覽器開啟完整網站；滑鼠移至狀態列上亦可透過 Hover Tooltip 快捷連結直接執行「瀏覽器開啟」、「VS Code 分頁開啟」、「複製網址」、「更換 Port」、「檢視日誌」或「停用伺服器」。停用時會主動清理 Keep-Alive 連線，確保 Port 立即釋放。',
         ],
       },
       {
         id: 'vscode-bridge-diagram',
-        heading: '雙環境 Host Bridge 安全架構與設定項目',
+        heading: '本地伺服器架構、Custom Editor 整合與設定項目',
         paragraphs: [
-          '擴充套件在 Webview 內強制啟用嚴格 Content-Security-Policy，僅允許 https:// 與 http://localhost 來源載入設計器，並透過明確的 Origin 驗證雙向轉發 postMessage 訊息。於工作區開啟 *.saga.yaml / *.saga.json 時會自動掃描同專案子狀態機與其對應的 *.layout.yaml / *.layout.json 側車檔，支援原生 Ctrl+S 存檔、Ctrl+Z 復原與乾淨的 Git Diff 檢視。',
+          '除了透過瀏覽器或 VS Code 內嵌分頁開啟完整網站外，擴充亦完整保留並升級 Custom Editor（*.saga.yaml / *.saga.json）、雙向游標同步、側車座標檔（*.layout.*）自動監聽、Problems 面板診斷、CodeLens、JSON Schema 與 Snippets——開啟工作區 Saga 檔案時若本地伺服器尚未啟動，將自動按需啟動並透過 vscode.env.asExternalUri 安全掛載（完整相容 WSL / Remote-SSH / Dev Containers）。',
         ],
         diagram: {
           id: 'vscode-bridge',
-          title: 'VS Code Web / Desktop 雙環境 Webview Bridge 架構',
+          title: 'VS Code 本地伺服器與 Webview Bridge 架構',
           caption:
-            '架構圖 7-1：VS Code Extension Host 透過 CustomTextEditorProvider 與 CSP 驗證中繼層，與 Next.js 設計器完成雙向檔案、側車座標、子狀態機與診斷同步。',
+            '架構圖 7-1：VS Code Extension Host 內建本地 HTTP 伺服器掛載完整靜態網站與 AI 排版 API，同時支援瀏覽器檢視與 CustomTextEditorProvider 雙向檔案／側車座標同步。',
         },
         table: {
           headers: ['VS Code 設定項', '預設值', '功能說明'],
           rows: [
-            ['seataSaga.designerUrl', '當前應用程式網址', '指定 Webview 載入的 Seata Saga Designer 託管網址（僅接受 https 或 localhost）。'],
-            ['seataSaga.defaultFormat', 'yaml', '建立新狀態機或自動建立子狀態機檔案時的預設格式（yaml 或 json）。'],
-            ['seataSaga.syncDiagnostics', 'true', '是否將即時拓樸驗證錯誤與警告同步顯示至 VS Code「問題（Problems）」面板。'],
-            ['seataSaga.autoScanSubMachines', 'true', '是否自動掃描工作區內的 *.saga.* 與對應 *.layout.* 檔案以支援跨檔 SubStateMachine 雙擊鑽取。'],
-            ['seataSaga.splitLayoutFile', 'true', '預設啟用拆分雙檔模式：將畫布座標與 Catch 錨點獨立儲存於同目錄 *.layout.yaml / *.layout.json，保持狀態機定義檔純淨。'],
+            ['seataSaga.serverPort', '18090', '本地掛載完整網站的 HTTP Port（設為 0 由系統自動指派空閒 Port）。'],
+            ['seataSaga.serverHost', '127.0.0.1', '本地伺服器綁定位址（預設僅限本機存取）。'],
+            ['seataSaga.autoStart', 'false', '啟動 VS Code 時是否自動啟動本地伺服器（預設手動於狀態列切換）。'],
+            ['seataSaga.statusBarClickAction', 'toggle', '點擊狀態列行為：toggle 直接切換啟停；menu 彈出快捷操作選單。'],
+            ['seataSaga.splitLayoutFile', 'true', '預設啟用拆分雙檔模式：將畫布座標儲存於同目錄 *.layout.yaml / *.layout.json。'],
+            ['seataSaga.syncDiagnostics', 'true', '是否將即時拓樸驗證錯誤與警告同步至 VS Code「問題（Problems）」面板。'],
+            ['seataSaga.aiLayout.apiKey', '""', '選填：MiniMax AI 排版 API Key（未填時自動回退讀取 MINIMAX_API_KEY）。'],
           ],
         },
       },
@@ -1240,75 +1226,62 @@ States:
     index: '07',
     slug: '07-vscode-extension',
     category: 'IDE Integration',
-    title: 'VS Code Web & Desktop Extension Guide',
+    title: 'VS Code Offline Extension (.vsix) & Local Port Server',
     summary:
-      'Download a zero-build, zero-Node-dependency Universal VS Code Extension that runs natively in vscode.dev, github.dev, GitHub Codespaces, and VS Code Desktop.',
-    readTime: '6 min read',
-    keywords: ['VS Code', 'vscode.dev', 'github.dev', 'Web Extension', 'CustomTextEditorProvider', 'Webview Bridge'],
+      'Manually compile a self-contained .vsix package via npm run build:vsix that mounts the full Seata Saga Designer website on a local VS Code port with bottom status bar start/stop controls.',
+    readTime: '5 min read',
+    keywords: ['VS Code', 'VSIX', 'Local Server', 'Status Bar', 'CustomTextEditorProvider', 'Split Layout', 'Webview Bridge'],
     sections: [
       {
         id: 'download-and-install',
-        heading: 'One-Click Download & Zero-Build Installation',
+        heading: 'Manual .vsix Compilation & Installation',
         paragraphs: [
-          'Click VS Code Ext in the workspace toolbar to configure your Hosted Designer URL and download a ready-to-run Universal Web Extension archive (seata-saga-vscode-web-extension.zip).',
-          'Because the bundle declares "browser": "./dist/web/extension.js" and relies strictly on vscode.workspace.fs and Webview APIs with zero Node.js built-ins, it runs inside browser Web Workers on vscode.dev and github.dev as well as desktop VS Code.',
-        ],
-        figures: [
-          {
-            src: '/docs/images/07-vscode-modal-install.png',
-            alt: 'VS Code Web & Desktop Extension modal showing download button and CLI commands',
-            caption:
-              'Figure 7-1: Configure the designer URL, download the ready-to-run .zip archive, or copy commands for @vscode/test-web, vscode.dev, and .vsix packaging.',
-          },
+          'Run npm run build:vsix at the repository root to build the static Next.js site (BUILD_TARGET=vscode-extension), compile the TypeScript code under vscode-extension/, and package a compressed OPC .vsix archive at dist-vsix/seata-saga-designer-1.0.0.vsix with zero external vsce tooling required.',
+          'Once installed, the extension runs 100% offline inside the VS Code Extension Host using a built-in zero-dependency Node.js HTTP server that serves the full designer canvas, split editor, compensation simulator, /docs portal, and native /api/saga/ai-layout endpoint.',
         ],
         codeBlock: {
           language: 'bash',
-          title: 'Launch & Packaging Commands',
-          code: `# 1. Launch directly in browser-based VS Code (zero build required)
-npx @vscode/test-web --browserType=chromium --extensionDevelopmentPath=./seata-saga-vscode-web
+          title: 'Build & Install Commands',
+          code: `# 1. Build the bundled website and package dist-vsix/seata-saga-designer-1.0.0.vsix
+npm run build:vsix
 
-# 2. Sideload into vscode.dev / github.dev (then run F1 -> Developer: Install Web Extension)
-npx serve --cors ./seata-saga-vscode-web
+# 2. Fast repack when only extension TypeScript changed (reuses existing out/)
+npm run build:vsix:skip-web
 
-# 3. Package as .vsix for Desktop VS Code or Visual Studio Marketplace
-cd seata-saga-vscode-web && npx @vscode/vsce package --target web && code --install-extension seata-saga-designer-1.0.0.vsix`,
+# 3. Install into VS Code
+code --install-extension dist-vsix/seata-saga-designer-1.0.0.vsix`,
         },
       },
       {
         id: 'live-webview-bridge',
-        heading: 'Interactive Live Webview Bridge Sandbox (Dual-File Sync)',
+        heading: 'Bottom Status Bar Toggle & Local Port Mounting',
         paragraphs: [
-          'Switch to the Live Webview Bridge tab inside the modal to test the real ?embed=vscode postMessage protocol right in your browser. Inspect both the pure .saga.yaml document and its paired .layout.yaml sidecar tab on the left while interacting with the real embedded designer on the right to observe live bidirectional updates, Reveal Source line tracking, Problems panel diagnostics, theme mirroring, and workspace sub-machine drill-down.',
-        ],
-        figures: [
-          {
-            src: '/docs/images/07-vscode-live-bridge.png',
-            alt: 'Live VS Code Webview Bridge simulator showing .saga.yaml and .layout.yaml tabs, dark theme mirroring, and postMessage log',
-            caption:
-              'Figure 7-2: Live Webview Bridge sandbox proving bidirectional .saga.yaml + .layout.yaml sidecar sync, dark theme mirroring, narrow-pane auto-collapse, and Problems diagnostics.',
-          },
+          'After activation, the bottom-right VS Code status bar displays the local server state (Seata Saga: Off by default). Click the status bar item to start or stop the embedded server (default http://127.0.0.1:18090). If the configured port is busy, the server automatically falls back to the next free port and displays the active port badge (e.g., Seata Saga :18091).',
+          'While running, an adjacent globe icon opens the full website in your browser with one click, and hovering over the status bar reveals quick-action links to Open in Browser, Open in VS Code Tab, Copy URL, Change Port, Show Logs, or Stop Server. Keep-alive sockets are tracked and torn down on stop so the port is released immediately.',
         ],
       },
       {
         id: 'vscode-bridge-diagram',
-        heading: 'Dual-Runtime Host Bridge Architecture & Settings',
+        heading: 'Local Server Architecture, Custom Editor & Settings',
         paragraphs: [
-          'The Webview enforces strict Content-Security-Policy rules (allowing only https:// or http://localhost origins) and origin-checked postMessage relaying, integrating seamlessly with VS Code native save, undo, clean Git Diffs (via automatic sibling .layout.* sidecars), Problems diagnostics, and multi-file sub-machine scanning.',
+          'Alongside standalone browser and VS Code Webview tab modes, the extension preserves and upgrades Custom Editor (*.saga.yaml / *.saga.json), bidirectional cursor sync, sibling *.layout.* sidecar watching, Problems panel diagnostics, CodeLens, JSON Schema validation, and snippets—automatically starting the local server on demand and resolving URLs through vscode.env.asExternalUri for WSL, Remote-SSH, and Dev Containers.',
         ],
         diagram: {
           id: 'vscode-bridge',
-          title: 'VS Code Web & Desktop Dual-Runtime Bridge Architecture',
+          title: 'VS Code Local Server & Webview Bridge Architecture',
           caption:
-            'Diagram 7-1: CustomTextEditorProvider and CSP-verified Webview relay synchronize documents, layout sidecars, workspace sub-machines, diagnostics, and source line highlights.',
+            'Diagram 7-1: The embedded Extension Host HTTP server serves the full static website and /api/saga/ai-layout locally while powering both browser viewing and CustomTextEditorProvider sync.',
         },
         table: {
           headers: ['VS Code Setting', 'Default', 'Description'],
           rows: [
-            ['seataSaga.designerUrl', 'Current app origin', 'Hosted designer URL loaded inside the Webview (https or localhost only).'],
-            ['seataSaga.defaultFormat', 'yaml', 'Default file format for newly scaffolded root and sub-state machines (yaml or json).'],
-            ['seataSaga.syncDiagnostics', 'true', 'Publish topology errors and warnings directly into the VS Code Problems panel.'],
-            ['seataSaga.autoScanSubMachines', 'true', 'Scan workspace *.saga.* files and sibling *.layout.* sidecars automatically for cross-file SubStateMachine drill-down.'],
+            ['seataSaga.serverPort', '18090', 'Local HTTP port for the embedded designer server (0 = auto ephemeral port).'],
+            ['seataSaga.serverHost', '127.0.0.1', 'Bind host for the embedded server (localhost-only by default).'],
+            ['seataSaga.autoStart', 'false', 'Automatically start the local server on VS Code startup (false = manual status bar toggle).'],
+            ['seataSaga.statusBarClickAction', 'toggle', 'Status bar click behavior: toggle starts/stops immediately; menu opens a QuickPick menu.'],
             ['seataSaga.splitLayoutFile', 'true', 'Keep Seata StateMachine files pure by storing canvas bounds and Catch anchors in sibling *.layout.yaml / *.layout.json sidecars.'],
+            ['seataSaga.syncDiagnostics', 'true', 'Publish topology errors and warnings directly into the VS Code Problems panel.'],
+            ['seataSaga.aiLayout.apiKey', '""', 'Optional MiniMax API key for AI Semantic Layout (falls back to MINIMAX_API_KEY env var).'],
           ],
         },
       },

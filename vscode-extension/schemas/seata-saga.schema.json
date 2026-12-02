@@ -1,0 +1,78 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Apache Seata Saga State Machine",
+  "type": "object",
+  "required": ["Name", "StartState", "States"],
+  "properties": {
+    "Name": { "type": "string", "description": "Unique name of the Seata Saga state machine." },
+    "Comment": { "type": "string", "description": "Human-readable description of the workflow." },
+    "StartState": { "type": "string", "description": "Key of the initial state in States." },
+    "Version": { "type": "string", "description": "State machine version (e.g. 0.0.1)." },
+    "Type": { "type": "string", "default": "STATE_LANG" },
+    "Persist": { "type": "boolean", "default": true },
+    "States": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "type": "object",
+        "required": ["Type"],
+        "properties": {
+          "Type": {
+            "type": "string",
+            "enum": [
+              "ServiceTask",
+              "ScriptTask",
+              "Choice",
+              "SubStateMachine",
+              "CompensationTrigger",
+              "Succeed",
+              "Fail"
+            ]
+          },
+          "Comment": { "type": "string" },
+          "ServiceName": { "type": "string" },
+          "ServiceMethod": { "type": "string" },
+          "ServiceType": { "type": "string", "enum": ["SpringBean", "SOFARPC", "Dubbo", "gRPC"] },
+          "CompensateState": { "type": "string" },
+          "IsForCompensation": { "type": "boolean" },
+          "IsAsync": { "type": "boolean" },
+          "IsRetryPersistModeUpdate": { "type": "boolean" },
+          "IsCompensatePersistModeUpdate": { "type": "boolean" },
+          "StateMachineName": { "type": "string" },
+          "ScriptType": { "type": "string", "enum": ["groovy", "javascript", "spel"] },
+          "ScriptContent": { "type": "string" },
+          "Input": { "type": "array" },
+          "Output": { "type": "object" },
+          "Status": { "type": "object" },
+          "Retry": { "type": "array" },
+          "Catch": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["Exceptions", "Next"],
+              "properties": {
+                "Exceptions": { "type": "array", "items": { "type": "string" } },
+                "Next": { "type": "string" }
+              }
+            }
+          },
+          "Choices": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["Expression", "Next"],
+              "properties": {
+                "Expression": { "type": "string" },
+                "Next": { "type": "string" }
+              }
+            }
+          },
+          "Default": { "type": "string" },
+          "Next": { "type": "string" },
+          "ErrorCode": { "type": "string" },
+          "Message": { "type": "string" }
+        }
+      }
+    }
+  }
+}

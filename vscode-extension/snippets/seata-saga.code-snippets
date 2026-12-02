@@ -1,0 +1,68 @@
+{
+  "Seata Saga ServiceTask (YAML)": {
+    "scope": "yaml",
+    "prefix": "seata-service-task",
+    "body": [
+      "${1:TaskName}:",
+      "  Type: ServiceTask",
+      "  ServiceName: ${2:demoService}",
+      "  ServiceMethod: ${3:execute}",
+      "  ServiceType: ${4|SpringBean,Dubbo,SOFARPC,gRPC|}",
+      "  CompensateState: ${5:CompensateTask}",
+      "  Next: ${6:Succeed}"
+    ],
+    "description": "Insert an Apache Seata Saga ServiceTask state in YAML"
+  },
+  "Seata Saga Compensation ServiceTask (YAML)": {
+    "scope": "yaml",
+    "prefix": "seata-compensate-task",
+    "body": [
+      "${1:CompensateTask}:",
+      "  Type: ServiceTask",
+      "  ServiceName: ${2:demoService}",
+      "  ServiceMethod: ${3:compensate}",
+      "  ServiceType: ${4|SpringBean,Dubbo,SOFARPC,gRPC|}",
+      "  IsForCompensation: true"
+    ],
+    "description": "Insert an Apache Seata Saga compensation task in YAML"
+  },
+  "Seata Saga Choice State (YAML)": {
+    "scope": "yaml",
+    "prefix": "seata-choice",
+    "body": [
+      "${1:ChoiceState}:",
+      "  Type: Choice",
+      "  Choices:",
+      "    - Expression: \"${2:[result] == true}\"",
+      "      Next: ${3:Succeed}",
+      "  Default: ${4:Fail}"
+    ],
+    "description": "Insert an Apache Seata Saga Choice state in YAML"
+  },
+  "Seata Saga SubStateMachine (YAML)": {
+    "scope": "yaml",
+    "prefix": "seata-submachine",
+    "body": [
+      "${1:SubWorkflow}:",
+      "  Type: SubStateMachine",
+      "  StateMachineName: ${2:subWorkflowSaga}",
+      "  Next: ${3:Succeed}"
+    ],
+    "description": "Insert an Apache Seata Saga SubStateMachine reference in YAML"
+  },
+  "Seata Saga ServiceTask (JSON)": {
+    "scope": "json",
+    "prefix": "seata-service-task",
+    "body": [
+      "\"${1:TaskName}\": {",
+      "  \"Type\": \"ServiceTask\",",
+      "  \"ServiceName\": \"${2:demoService}\",",
+      "  \"ServiceMethod\": \"${3:execute}\",",
+      "  \"ServiceType\": \"${4|SpringBean,Dubbo,SOFARPC,gRPC|}\",",
+      "  \"CompensateState\": \"${5:CompensateTask}\",",
+      "  \"Next\": \"${6:Succeed}\"",
+      "}"
+    ],
+    "description": "Insert an Apache Seata Saga ServiceTask state in JSON"
+  }
+}

@@ -97,7 +97,6 @@ import JsonEditorPanel, {
 } from './JsonEditorPanel';
 import SimulationPanel from './SimulationPanel';
 import ValidationDrawer from './ValidationDrawer';
-import VsCodeExtensionModal from './VsCodeExtensionModal';
 import AiLayoutModal from './AiLayoutModal';
 import {
   RelationHighlightAnchor,
@@ -291,7 +290,6 @@ export default function DesignerApp() {
   const [locale, setLocale] = useState<Locale>('zh-TW');
   const [darkMode, setDarkMode] = useState<boolean>(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
-  const [vscodeModalOpen, setVscodeModalOpen] = useState<boolean>(false);
   const [aiLayoutOpen, setAiLayoutOpen] = useState<boolean>(false);
   const [layoutFitNonce, setLayoutFitNonce] = useState<number>(0);
   const [relationHighlightEnabled, setRelationHighlightEnabled] =
@@ -2327,7 +2325,6 @@ export default function DesignerApp() {
         darkMode={darkMode}
         onToggleDarkMode={() => setDarkMode((d) => !d)}
         embeddedFileName={embeddedFile?.fileName ?? null}
-        onOpenVsCodeModal={() => setVscodeModalOpen(true)}
       />
 
       <SubMachineBreadcrumb
@@ -2752,12 +2749,6 @@ export default function DesignerApp() {
           )}
         </AnimatePresence>
       </main>
-
-      <VsCodeExtensionModal
-        open={vscodeModalOpen}
-        onClose={() => setVscodeModalOpen(false)}
-        locale={locale}
-      />
 
       <AiLayoutModal
         open={aiLayoutOpen}

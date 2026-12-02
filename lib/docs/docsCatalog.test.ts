@@ -45,7 +45,7 @@ test('searchDocsChapters filters chapters accurately in both zh-TW and en', () =
   const subZh = searchDocsChapters('SubStateMachine', 'zh-TW');
   assert.ok(subZh.some((c) => c.slug === '05-sub-state-machine'));
 
-  const vscEn = searchDocsChapters('vscode.dev', 'en');
+  const vscEn = searchDocsChapters('VSIX', 'en');
   assert.ok(vscEn.some((c) => c.slug === '07-vscode-extension'));
 
   const aiZh = searchDocsChapters('MiniMax', 'zh-TW');

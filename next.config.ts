@@ -1,6 +1,9 @@
 import type {NextConfig} from 'next';
 
-const isGitHubPages = process.env.BUILD_TARGET === 'github-pages';
+const buildTarget = process.env.BUILD_TARGET;
+const isGitHubPages = buildTarget === 'github-pages';
+const isVsCodeExtension = buildTarget === 'vscode-extension';
+const isStaticExportBuild = isGitHubPages || isVsCodeExtension;
 const rawPagesBasePath = (
   process.env.GITHUB_PAGES_BASE_PATH || '/SeataSagaDesigner'
 ).trim();
@@ -19,11 +22,12 @@ const nextConfig: NextConfig = {
   },
   env: {
     NEXT_PUBLIC_BASE_PATH: basePath,
+    // For vscode-extension, the embedded local Node.js server natively serves /api/saga/ai-layout.
     NEXT_PUBLIC_IS_STATIC_EXPORT: isGitHubPages ? 'true' : 'false',
   },
   // Allow access to remote image placeholder.
   images: {
-    ...(isGitHubPages ? {unoptimized: true} : {}),
+    ...(isStaticExportBuild ? {unoptimized: true} : {}),
     remotePatterns: [
       {
         protocol: 'https',
@@ -33,10 +37,10 @@ const nextConfig: NextConfig = {
       },
     ],
   },
-  output: isGitHubPages ? 'export' : 'standalone',
-  ...(isGitHubPages
+  output: isStaticExportBuild ? 'export' : 'standalone',
+  ...(isStaticExportBuild
     ? {
-        basePath,
+        ...(basePath ? {basePath} : {}),
         trailingSlash: true,
         pageExtensions: ['tsx', 'jsx'],
       }

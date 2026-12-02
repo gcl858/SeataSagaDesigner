@@ -117,7 +117,6 @@ interface WorkspaceToolbarProps {
   darkMode: boolean;
   onToggleDarkMode: () => void;
   embeddedFileName?: string | null;
-  onOpenVsCodeModal?: () => void;
 }
 
 export default function WorkspaceToolbar({
@@ -158,7 +157,6 @@ export default function WorkspaceToolbar({
   darkMode,
   onToggleDarkMode,
   embeddedFileName = null,
-  onOpenVsCodeModal,
 }: WorkspaceToolbarProps) {
   const t = UI_COPY[locale];
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -775,19 +773,6 @@ export default function WorkspaceToolbar({
             ({errorCount}/{warningCount})
           </span>
         </button>
-
-        {!embeddedFileName && onOpenVsCodeModal && (
-          <button
-            type="button"
-            data-testid="btn-open-vscode-modal"
-            onClick={onOpenVsCodeModal}
-            title={t.vscodeModalTitle}
-            className="inline-flex items-center gap-1 h-8 px-2 text-xs font-medium text-blue-700 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/50 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Blocks className="w-3.5 h-3.5" />
-            <span>{t.vscodeExtension}</span>
-          </button>
-        )}
 
         <div className="flex items-center border-l border-slate-200 dark:border-slate-700 pl-1.5 ml-0.5 gap-0.5">
           <button

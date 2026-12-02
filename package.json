@@ -6,6 +6,8 @@
     "dev": "next dev",
     "build": "next build",
     "build:pages": "NODE_ENV=production BUILD_TARGET=github-pages next build",
+    "build:vsix": "node scripts/build-vsix.mjs",
+    "build:vsix:skip-web": "node scripts/build-vsix.mjs --skip-web",
     "start": "next start",
     "lint": "eslint .",
     "clean": "next clean"
