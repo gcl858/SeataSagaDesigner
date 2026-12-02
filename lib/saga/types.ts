@@ -291,6 +291,12 @@ export interface SimulationStep {
   compensationStackSnapshot?: CompensationStackEntrySnapshot[];
   hitBreakpoint?: boolean;
   usedOverrideKey?: string;
+  /** Optional correlation metadata populated by Project Simulator when a step invokes an external Mock API. */
+  trafficLogId?: string;
+  externalOpId?: string;
+  matchedMockRuleIndex?: number | null;
+  httpStatus?: number;
+  durationMs?: number;
 }
 
 export interface MachineVisitSummary {

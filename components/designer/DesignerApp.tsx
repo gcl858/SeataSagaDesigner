@@ -119,6 +119,7 @@ import SimulationPanel, {
 import SimulationDebugDock from './SimulationDebugDock';
 import ValidationDrawer from './ValidationDrawer';
 import AiLayoutModal from './AiLayoutModal';
+import ProjectSimulatorView from '@/components/projectSim/ProjectSimulatorView';
 import {
   RelationHighlightAnchor,
   RelationHighlightScope,
@@ -2921,8 +2922,28 @@ export default function DesignerApp() {
     sourceFormat,
   ]);
 
+  const [projectSimMounted, setProjectSimMounted] = useState(false);
+
+  const handleOpenProjectMachinesInDesigner = useCallback(
+    (graphs: Record<string, SagaGraph>, rootMachineName: string) => {
+      setWorkspace((prev) => ({
+        ...prev,
+        registry: { ...prev.registry, ...graphs },
+        navStack: [{ machineName: rootMachineName }],
+      }));
+      setActiveView('canvas');
+      setStatusMessage(
+        locale === 'zh-TW'
+          ? `已將專案狀態機（${Object.keys(graphs).length} 份）載入至畫布設計器，主流程：${rootMachineName}`
+          : `Loaded ${Object.keys(graphs).length} project state machine(s) into Designer (${rootMachineName}).`
+      );
+    },
+    [locale]
+  );
+
   const handleWorkspaceDragOver = useCallback(
     (e: React.DragEvent<HTMLDivElement>) => {
+      if (activeView === 'project-simulate') return;
       const types = Array.from(e.dataTransfer.types);
       if (types.includes('Files') && !types.includes('application/seata-node-type')) {
         e.preventDefault();
@@ -2930,7 +2951,7 @@ export default function DesignerApp() {
         setIsFileDragOver(true);
       }
     },
-    []
+    [activeView]
   );
 
   const handleWorkspaceDragLeave = useCallback(
@@ -2944,6 +2965,7 @@ export default function DesignerApp() {
 
   const handleWorkspaceDrop = useCallback(
     async (e: React.DragEvent<HTMLDivElement>) => {
+      if (activeView === 'project-simulate') return;
       const types = Array.from(e.dataTransfer.types);
       if (!types.includes('Files') || types.includes('application/seata-node-type')) {
         return;
@@ -2957,7 +2979,7 @@ export default function DesignerApp() {
         handleImportFiles(entries);
       }
     },
-    [handleImportFiles]
+    [activeView, handleImportFiles]
   );
 
   const primaryExportLabel =
@@ -3004,6 +3026,9 @@ export default function DesignerApp() {
         activeView={activeView}
         onChangeView={(view) => {
           setActiveView(view);
+          if (view === 'project-simulate') {
+            setProjectSimMounted(true);
+          }
           if (view !== 'simulate') {
             setSimIsPlaying(false);
           }
@@ -3014,7 +3039,8 @@ export default function DesignerApp() {
         locale={locale}
       />
 
-      <WorkspaceToolbar
+      {activeView !== 'project-simulate' && (
+        <WorkspaceToolbar
         machineName={graph.meta.name}
         machineVersion={graph.meta.version}
         nodeCount={graph.nodes.filter((n) => n.type !== 'StartState').length}
@@ -3065,15 +3091,18 @@ export default function DesignerApp() {
         }
         embeddedFileName={embeddedFile?.fileName ?? null}
       />
+      )}
 
-      <SubMachineBreadcrumb
-        navStack={workspace.navStack}
-        locale={locale}
-        onNavigateToIndex={handleNavigateToStackIndex}
-        onReturnToParent={handleReturnToParent}
-      />
+      {activeView !== 'project-simulate' && (
+        <SubMachineBreadcrumb
+          navStack={workspace.navStack}
+          locale={locale}
+          onNavigateToIndex={handleNavigateToStackIndex}
+          onReturnToParent={handleReturnToParent}
+        />
+      )}
 
-      {importedBundleSummary && (
+      {activeView !== 'project-simulate' && importedBundleSummary && (
         <div
           data-testid="imported-bundle-bar"
           className="px-3 py-1.5 bg-sky-50/90 dark:bg-sky-950/40 border-b border-sky-200 dark:border-sky-900/70 flex flex-wrap items-center justify-between gap-2 text-xs shrink-0"
@@ -3182,8 +3211,25 @@ export default function DesignerApp() {
 
       {/* Main Workspace Area */}
       <main className="flex-1 flex min-h-0 overflow-hidden relative">
+        {/* Project Simulator (kept mounted once opened so loaded project & session state persist across view switches) */}
+        {(projectSimMounted || activeView === 'project-simulate') && (
+          <div
+            className={
+              activeView === 'project-simulate'
+                ? 'flex-1 flex min-w-0 min-h-0 overflow-hidden'
+                : 'hidden'
+            }
+          >
+            <ProjectSimulatorView
+              locale={locale}
+              designerRegistry={workspace.registry}
+              onOpenProjectMachinesInDesigner={handleOpenProjectMachinesInDesigner}
+            />
+          </div>
+        )}
+
         {/* Left Element Palette (visible in canvas, split, simulate) */}
-        {activeView !== 'json' && (
+        {activeView !== 'json' && activeView !== 'project-simulate' && (
           <ElementPalette
             mode={mode}
             collapsed={paletteCollapsed}
@@ -3195,7 +3241,7 @@ export default function DesignerApp() {
         )}
 
         {/* Center Canvas (visible in canvas, split, simulate) */}
-        {activeView !== 'json' && (
+        {activeView !== 'json' && activeView !== 'project-simulate' && (
           <div className="flex-1 flex flex-col min-w-0 min-h-0">
             <SagaCanvas
               graph={graph}
@@ -3310,7 +3356,7 @@ export default function DesignerApp() {
         )}
 
         {/* Right Panel per active view (collapsible via left-edge handle + resizable in Split View) */}
-        {activeView !== 'json' && (
+        {activeView !== 'json' && activeView !== 'project-simulate' && (
           <div className="relative flex shrink-0 h-full z-20">
             {(activeView === 'split' || activeView === 'simulate') &&
               !rightPanelCollapsed && (

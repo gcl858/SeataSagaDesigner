@@ -3,13 +3,14 @@ import { Locale } from './i18n';
 export const SHARED_LOCALE_STORAGE_KEY = 'seata_saga_locale';
 export const SHARED_DARK_MODE_STORAGE_KEY = 'seata_saga_dark_mode';
 
-export type DesignerLaunchView = 'canvas' | 'split' | 'json' | 'simulate';
+export type DesignerLaunchView = 'canvas' | 'split' | 'json' | 'simulate' | 'project-simulate';
 
 const VALID_LAUNCH_VIEWS: ReadonlySet<string> = new Set([
   'canvas',
   'split',
   'json',
   'simulate',
+  'project-simulate',
 ]);
 
 export function readStoredLocale(): Locale | null {

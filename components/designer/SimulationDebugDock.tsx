@@ -16,14 +16,17 @@ import {
   AlertTriangle,
   Search,
   CircleDot,
+  Globe,
+  ExternalLink,
 } from 'lucide-react';
 import {
   SimulationResult,
   SimulationStep,
 } from '@/lib/saga/types';
+import type { TrafficLogEntry } from '@/lib/projectSim/types';
 import { Locale } from '@/lib/saga/i18n';
 
-type DockTab = 'context' | 'evaluation' | 'stack';
+type DockTab = 'context' | 'evaluation' | 'stack' | 'http';
 
 interface SimulationDebugDockProps {
   result: SimulationResult | null;
@@ -31,6 +34,8 @@ interface SimulationDebugDockProps {
   open: boolean;
   height: number;
   locale: Locale;
+  externalTrafficLogs?: TrafficLogEntry[];
+  onInspectExternalOp?: (opId: string, ruleIndex?: number | null) => void;
   onToggleOpen: () => void;
   onStartResize: (e: React.PointerEvent<HTMLDivElement>) => void;
   onSelectStep: (idx: number) => void;
@@ -68,6 +73,8 @@ export default function SimulationDebugDock({
   open,
   height,
   locale,
+  externalTrafficLogs,
+  onInspectExternalOp,
   onToggleOpen,
   onStartResize,
   onSelectStep,
@@ -232,6 +239,15 @@ export default function SimulationDebugDock({
                   { id: 'context', zh: 'Context 差異', en: 'Context Diff' },
                   { id: 'evaluation', zh: '決策與求值', en: 'Evaluation' },
                   { id: 'stack', zh: '補償與堆疊', en: 'Comp & Stack' },
+                  ...(externalTrafficLogs !== undefined
+                    ? [
+                        {
+                          id: 'http' as const,
+                          zh: `外部 HTTP (${externalTrafficLogs.length})`,
+                          en: `HTTP Calls (${externalTrafficLogs.length})`,
+                        },
+                      ]
+                    : []),
                 ] as const
               ).map((tab) => (
                 <button
@@ -776,6 +792,87 @@ export default function SimulationDebugDock({
                       </div>
                     )}
                   </div>
+                </div>
+              )}
+
+              {/* TAB 4: EXTERNAL MOCK HTTP CALLS (Project Simulator mode) */}
+              {activeTab === 'http' && (
+                <div className="space-y-2">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-slate-100">
+                    <Globe className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                    <span>
+                      {isZh
+                        ? '本次交易觸發之外部 Mock API 呼叫軌跡'
+                        : 'External Mock HTTP Calls Triggered by This Execution'}
+                    </span>
+                  </div>
+                  {!externalTrafficLogs || externalTrafficLogs.length === 0 ? (
+                    <p className="text-xs text-slate-500 dark:text-slate-400 py-2">
+                      {isZh
+                        ? '此筆執行未呼叫任何外部 Mock API。'
+                        : 'No external Mock API calls recorded for this run.'}
+                    </p>
+                  ) : (
+                    <div className="divide-y divide-slate-200 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-md overflow-hidden">
+                      {externalTrafficLogs.map((log) => (
+                        <div
+                          key={log.id}
+                          className="p-2.5 text-xs bg-white dark:bg-slate-900 space-y-1.5"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2 font-mono">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span
+                                className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                                  log.responseStatus >= 200 && log.responseStatus < 300
+                                    ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                    : 'bg-red-100 text-red-700 dark:bg-red-950/60 dark:text-red-300'
+                                }`}
+                              >
+                                HTTP {log.responseStatus}
+                              </span>
+                              <span className="font-semibold text-blue-700 dark:text-blue-400">
+                                {log.method}
+                              </span>
+                              <span className="truncate text-slate-800 dark:text-slate-100">
+                                {log.path}
+                              </span>
+                              {log.sagaStateName && (
+                                <span className="text-[11px] text-sky-600 dark:text-sky-400">
+                                  @{log.sagaStateName}
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-2 text-[11px] text-slate-500 shrink-0">
+                              {log.matchedRuleIndex !== null && (
+                                <span>Rule #{log.matchedRuleIndex + 1}</span>
+                              )}
+                              <span>{log.latencyMs}ms</span>
+                              {onInspectExternalOp && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onInspectExternalOp(log.opId, log.matchedRuleIndex)
+                                  }
+                                  className="inline-flex items-center gap-1 text-blue-700 dark:text-blue-400 hover:underline cursor-pointer"
+                                >
+                                  <span>{isZh ? '檢視規則' : 'Rule'}</span>
+                                  <ExternalLink className="w-3 h-3" />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                            <pre className="p-1.5 rounded bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-[10px] font-mono overflow-x-auto max-h-24">
+                              {formatPrettyJson(log.requestBody)}
+                            </pre>
+                            <pre className="p-1.5 rounded bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-[10px] font-mono overflow-x-auto max-h-24">
+                              {formatPrettyJson(log.responseBody)}
+                            </pre>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
             </div>

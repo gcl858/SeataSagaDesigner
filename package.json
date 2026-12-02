@@ -4,9 +4,10 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "build": "next build",
-    "build:pages": "NODE_ENV=production BUILD_TARGET=github-pages next build",
-    "build:vsix": "node scripts/build-vsix.mjs",
+    "sync:examples": "node scripts/sync-example-bundles.mjs",
+    "build": "node scripts/sync-example-bundles.mjs && next build",
+    "build:pages": "node scripts/sync-example-bundles.mjs && NODE_ENV=production BUILD_TARGET=github-pages next build",
+    "build:vsix": "node scripts/sync-example-bundles.mjs && node scripts/build-vsix.mjs",
     "build:vsix:skip-web": "node scripts/build-vsix.mjs --skip-web",
     "build:vsix:minor": "node scripts/build-vsix.mjs --bump minor",
     "build:vsix:major": "node scripts/build-vsix.mjs --bump major",

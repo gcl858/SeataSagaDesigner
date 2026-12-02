@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { Download } from 'lucide-react';
 import { Locale, UI_COPY } from '@/lib/saga/i18n';
 
-export type WorkspaceView = 'canvas' | 'split' | 'json' | 'simulate';
+export type WorkspaceView = 'canvas' | 'split' | 'json' | 'simulate' | 'project-simulate';
 
 interface TopHeaderProps {
   activeView: WorkspaceView;
@@ -31,6 +31,7 @@ export default function TopHeader({
     { id: 'split', label: t.navSplit },
     { id: 'json', label: t.navJson },
     { id: 'simulate', label: t.navSimulate },
+    { id: 'project-simulate', label: t.navProjectSimulate },
   ];
 
   return (
@@ -55,6 +56,7 @@ export default function TopHeader({
             <button
               key={item.id}
               type="button"
+              data-testid={`nav-view-${item.id}`}
               onClick={() => onChangeView(item.id)}
               aria-current={isActive ? 'page' : undefined}
               className={`relative py-4 text-sm font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${

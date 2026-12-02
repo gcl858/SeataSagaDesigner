@@ -1,0 +1,13 @@
+{
+  "generatedAt": "2026-12-02T13:39:20.881Z",
+  "examples": [
+    {
+      "id": "omni-cash-transaction",
+      "name": "信用卡臨櫃現金繳款（Seata Saga 原生補償）",
+      "version": "1.0.0",
+      "domain": "financial-repayment",
+      "fileCount": 23,
+      "bundleUrl": "/examples/omni-cash-transaction.bundle.json"
+    }
+  ]
+}
