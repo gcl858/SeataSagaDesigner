@@ -1,0 +1,24 @@
+id: omni-cash-transaction
+name: 信用卡臨櫃現金繳款（Seata Saga 原生補償）
+version: 1.0.0
+enabled: true
+owner: payment-platform-team
+domain: financial-repayment
+engine: seata-saga
+businessKeyField: sequenceNumber
+businessKeyMode: unique
+alertStatuses:
+  - ROLLBACK_FAILED
+  - CANCEL_ROLLBACK_FAILED
+  - PENDING_RECONCILIATION
+  - SYSTEM_ERROR
+statelangs:
+  - id: omni_cash_transaction
+    role: parent
+    file: statelang/omni_cash_transaction.saga.yaml
+  - id: repayment_cash_deposit
+    role: child
+    file: statelang/repayment_cash_deposit.saga.yaml
+  - id: repayment_cash_cancellation
+    role: child
+    file: statelang/repayment_cash_cancellation.saga.yaml

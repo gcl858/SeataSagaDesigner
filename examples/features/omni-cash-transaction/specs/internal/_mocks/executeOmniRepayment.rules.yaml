@@ -1,0 +1,16 @@
+# executeOmniRepayment.rules.yaml
+# 對應 operation: POST /Omni/{creditcardid}/Repayment/Execute (Parent 對外入口)
+# 此 entry point 為 Parent workflow 入口，OpenAPI 層本身無業務回應；
+# 驗證 / 業務分流 / 終點回應皆由 omni_cash_transaction.sw.yaml 處理。
+# 強制方案 B 要求每 operation 必含 x-mock-rules-include 碎檔；此處僅放 catch-all。
+
+# Catch-all：預設由 workflow 處理，無需 mock 業務碼
+- when: 'true'
+  httpcode: 200
+  body:
+    track_id: omni_entry_default
+    status: 0
+    finalStatus: SUCCESS
+    message: ""
+    errors: null
+    result: null

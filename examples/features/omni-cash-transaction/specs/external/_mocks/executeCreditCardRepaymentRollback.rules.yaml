@@ -1,0 +1,28 @@
+# executeCreditCardRepaymentRollback.rules.yaml
+# 對應 operation: POST /CreditCard/{creditcardid}/Repayment/Rollback
+# 覆蓋場景: B1（取消 CC 沖銷成功）/ B6（CC 沖銷失敗 + 核心還原成功）/ B7（CC 沖銷失敗 + 還原亦失敗）
+
+# B6/B7 CC 沖銷失敗：amount 為 0000000005、0000000006 → status: 1 / E0032
+- when: "#root['amount'] == '0000000005' or #root['amount'] == '0000000006'"
+  httpcode: 200
+  body:
+    track_id: cc_rb_track_b6
+    status: 1
+    errors:
+      - error_code: E0032
+        message: 信用卡主機沖銷失敗
+    result: null
+
+# Catch-all：預設成功（動態回顯請求值）
+- when: 'true'
+  httpcode: 200
+  body:
+    track_id: "cc_rb_${#root['sequenceNumber']}"
+    status: 0
+    errors: null
+    result:
+      partyId: "${#root['partyId']}"
+      branchCode: "${#root['branchCode']}"
+      operationType: B
+      amount: "${#root['amount']}"
+      sequenceNumber: "CC_RB_${#root['sequenceNumber']}"

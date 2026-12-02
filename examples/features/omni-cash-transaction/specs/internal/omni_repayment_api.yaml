@@ -1,0 +1,243 @@
+openapi: 3.0.3
+info:
+  title: Omni Repayment API
+  version: 1.0.0
+  description: |
+    信用卡臨櫃現金繳款統一入口（Parent）。
+    operationType=A 為正向繳款；operationType=B 為主動取消。
+    採新 convention：status 0/1 + finalStatus + 終點 _finalHttpCode。
+servers:
+  - url: http://localhost:8080
+paths:
+  /Omni/{creditcardid}/Repayment/Execute:
+    post:
+      x-workflow-id: omni_cash_transaction
+      x-business-key-field: sequenceNumber
+      x-business-key-mode: unique
+      x-mock-rules-include: ./_mocks/executeOmniRepayment.rules.yaml
+      x-mock-rules: []
+      operationId: executeOmniRepayment
+      parameters:
+        - name: creditcardid
+          in: path
+          required: true
+          description: 信用卡號或統編（10~19 碼英數字）
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 32
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OmniRepaymentRequest'
+            example:
+              partyId: A123456789
+              branchCode: '070'
+              transactionDate: '20260805'
+              transactionDateTime: '15061655'
+              postingDayType: A
+              postingDate: '20260805'
+              paymentSourceCode: 2500P
+              operationType: A
+              amount: '0000011758'
+              sequenceNumber: A1234567890000015061655
+              originalSequenceNumber: null
+      responses:
+        '200':
+          description: 業務完成或業務拒絕（SUCCESS / FAILED / ROLLED_BACK / CANCELLED / CANCEL_FAILED / CANCEL_ROLLED_BACK）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OmniRepaymentResponse'
+        '202':
+          description: PENDING_RECONCILIATION（下游逾時且反查未果，已轉入待查證平帳佇列）
+        '400':
+          description: REJECTED_VALIDATION
+        '403':
+          description: CANCEL_REJECTED（原交易狀態/金額/身分/營業日不符或已有進行中取消作業）
+        '409':
+          description: ROLLBACK_FAILED / CANCEL_ROLLBACK_FAILED / DUPLICATE_BUSINESS_KEY / TRANSACTION_IN_PROGRESS / IDEMPOTENCY_CONFLICT
+        '500':
+          description: LOOKUP_FAILED / 系統錯誤
+  /Omni/{creditcardid}/Repayment/{sequenceNumber}:
+    get:
+      x-workflow-id: omni_cash_transaction
+      x-query-mode: by-business-key
+      x-business-key-param: sequenceNumber
+      operationId: queryOmniRepaymentStatus
+      parameters:
+        - name: creditcardid
+          in: path
+          required: true
+          description: 信用卡號或統編
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 32
+        - name: sequenceNumber
+          in: path
+          required: true
+          description: 交易序號（businessKey）
+          schema:
+            type: string
+            minLength: 13
+            maxLength: 32
+      responses:
+        '200':
+          description: 單筆交易即時狀態（終態或 PROCESSING）
+        '404':
+          description: NOT_FOUND（查無此筆交易）
+components:
+  schemas:
+    OmniRepaymentRequest:
+      type: object
+      required:
+        - partyId
+        - branchCode
+        - transactionDate
+        - transactionDateTime
+        - postingDayType
+        - postingDate
+        - paymentSourceCode
+        - operationType
+        - amount
+        - sequenceNumber
+      properties:
+        partyId:
+          type: string
+          minLength: 10
+          maxLength: 10
+          pattern: '^[A-Z][0-9]{9}$'
+          example: A123456789
+        branchCode:
+          type: string
+          pattern: '^[0-9]{3}$'
+          maxLength: 3
+          example: '070'
+        transactionDate:
+          type: string
+          pattern: '^[0-9]{8}$'
+          maxLength: 8
+          example: '20260805'
+        transactionDateTime:
+          type: string
+          pattern: '^[0-9]{8}$'
+          maxLength: 8
+          example: '15061655'
+        postingDayType:
+          type: string
+          enum: [A, B]
+          maxLength: 1
+          example: A
+        postingDate:
+          type: string
+          pattern: '^[0-9]{8}$'
+          maxLength: 8
+          example: '20260805'
+        paymentSourceCode:
+          type: string
+          pattern: '^[A-Z0-9]{1,5}$'
+          minLength: 1
+          maxLength: 5
+          example: 2500P
+        operationType:
+          type: string
+          enum: [A, B]
+          maxLength: 1
+          example: A
+        amount:
+          type: string
+          pattern: '^[0-9]{1,12}$'
+          minLength: 1
+          maxLength: 12
+          description: 交易金額（單位：分，可傳入哨兵測試例外路徑）
+          example: '0000011758'
+        sequenceNumber:
+          type: string
+          minLength: 13
+          maxLength: 32
+          pattern: '^[A-Za-z0-9_]{13,32}$'
+          example: A1234567890000015061655
+        originalSequenceNumber:
+          type: string
+          minLength: 13
+          maxLength: 32
+          pattern: '^[A-Za-z0-9_]{13,32}$'
+          nullable: true
+          description: 條件必填：operationType=B 必填；A 不得填
+    OmniRepaymentResponse:
+      type: object
+      required:
+        - track_id
+        - workflow
+        - status
+        - finalStatus
+      properties:
+        track_id:
+          type: string
+        workflow:
+          type: string
+          enum: [REPAYMENT, CANCELLATION]
+        status:
+          type: integer
+          enum: [0, 1]
+          description: 業務狀態（透傳）
+        finalStatus:
+          type: string
+          enum:
+            - SUCCESS
+            - CANCELLED
+            - FAILED
+            - ROLLED_BACK
+            - CANCEL_FAILED
+            - CANCEL_ROLLED_BACK
+            - CANCEL_REJECTED
+            - REJECTED_VALIDATION
+            - ROLLBACK_FAILED
+            - CANCEL_ROLLBACK_FAILED
+            - DUPLICATE_BUSINESS_KEY
+            - TRANSACTION_IN_PROGRESS
+            - IDEMPOTENCY_CONFLICT
+            - PENDING_RECONCILIATION
+            - LOOKUP_FAILED
+            - SYSTEM_ERROR
+        message:
+          type: string
+          description: 診斷訊息（僅業務成功 status=0 時省略；業務失敗與系統異常均完整回傳）
+        errors:
+          type: array
+          nullable: true
+          description: 錯誤明細（僅業務成功 status=0 時省略；業務失敗與系統異常均完整回傳）
+          items:
+            $ref: '#/components/schemas/ErrorDetail'
+        result:
+          $ref: '#/components/schemas/OmniRepaymentResult'
+    OmniRepaymentResult:
+      type: object
+      properties:
+        partyId:
+          type: string
+        branchCode:
+          type: string
+        operationType:
+          type: string
+          enum: [A, B]
+        amount:
+          type: string
+        sequenceNumber:
+          type: string
+        originalSequenceNumber:
+          type: string
+          nullable: true
+    ErrorDetail:
+      type: object
+      required:
+        - error_code
+        - message
+      properties:
+        error_code:
+          type: string
+        message:
+          type: string

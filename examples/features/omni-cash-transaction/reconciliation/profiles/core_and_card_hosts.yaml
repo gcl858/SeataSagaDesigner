@@ -1,0 +1,24 @@
+# 三方日終對帳映射範本（Contract-Driven）
+featureId: omni-cash-transaction
+workflowId: omni_cash_transaction
+businessKeyField: sequenceNumber
+defaultEncoding: UTF-8
+cutoffToleranceDays: 1
+
+hosts:
+  CORE_ACCOUNT:
+    label: "核心帳務主機 (Core Account)"
+    format: CSV
+    keyColumn: sequenceNumber
+    amountColumn: amount
+    statusColumn: hostStatus
+    successValues: ["SUCCESS", "00", "0000", "COMMITTED"]
+    reversedValues: ["ROLLED_BACK", "REVERSED", "CANCELLED"]
+  CREDIT_CARD:
+    label: "信用卡主機 (Credit Card)"
+    format: CSV
+    keyColumn: sequenceNumber
+    amountColumn: amount
+    statusColumn: hostStatus
+    successValues: ["SUCCESS", "00", "0000", "POSTED"]
+    reversedValues: ["ROLLED_BACK", "REVERSED", "CANCELLED"]

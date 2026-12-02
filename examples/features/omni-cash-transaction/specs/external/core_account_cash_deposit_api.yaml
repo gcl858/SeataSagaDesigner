@@ -1,0 +1,208 @@
+openapi: 3.0.3
+info:
+  title: Core Account Cash Deposit Host API
+  version: 1.0.0
+  description: |
+    核心帳務主機：現金入帳（operationType=A）與沖正/還原（operationType=B）。
+    非對外 workflow 入口；由 Child workflow 透過 MyOpenApiService 調用。
+    Mock 採 sonata-mock :8091 強制方案 B 碎檔。
+servers:
+  - url: http://localhost:8091
+paths:
+  /CoreAccount/{creditcardid}/CashDeposit/Execute:
+    post:
+      operationId: executeCoreCashDeposit
+      x-mock-rules-include: ./_mocks/executeCoreCashDeposit.rules.yaml
+      x-mock-rules: []
+      parameters:
+        - $ref: '#/components/parameters/CreditcardId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CoreCashDepositRequest'
+      responses:
+        '200':
+          description: Host response (含 status 0/1 業務碼)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CoreCashDepositResponse'
+        '500':
+          description: 核心主機系統異常（如 amount=999999999500）
+  /CoreAccount/{creditcardid}/CashDeposit/Rollback:
+    post:
+      operationId: executeCoreCashDepositRollback
+      x-mock-rules-include: ./_mocks/executeCoreCashDepositRollback.rules.yaml
+      x-mock-rules: []
+      parameters:
+        - $ref: '#/components/parameters/CreditcardId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CoreCashDepositRollbackRequest'
+      responses:
+        '200':
+          description: Host response (含 status 0/1 業務碼)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CoreCashDepositResponse'
+        '500':
+          description: 核心主機系統異常
+  /CoreAccount/{creditcardid}/CashDeposit/Restore:
+    post:
+      operationId: executeCoreCashDepositRestore
+      x-mock-rules-include: ./_mocks/executeCoreCashDepositRestore.rules.yaml
+      x-mock-rules: []
+      parameters:
+        - $ref: '#/components/parameters/CreditcardId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CoreCashDepositRollbackRequest'
+      responses:
+        '200':
+          description: 核心沖正還原（再入帳）回應，含 status 0/1 業務碼
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CoreCashDepositResponse'
+        '500':
+          description: 核心主機系統異常
+components:
+  parameters:
+    CreditcardId:
+      name: creditcardid
+      in: path
+      required: true
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 32
+  schemas:
+    CoreCashDepositRequest:
+      type: object
+      required:
+        - partyId
+        - branchCode
+        - transactionDate
+        - transactionDateTime
+        - postingDayType
+        - postingDate
+        - paymentSourceCode
+        - operationType
+        - amount
+        - sequenceNumber
+      properties:
+        partyId:
+          type: string
+          minLength: 1
+          maxLength: 32
+          example: A123456789
+        branchCode:
+          type: string
+          pattern: '^[0-9]{3}$'
+          maxLength: 3
+          example: '070'
+        transactionDate:
+          type: string
+          pattern: '^[0-9]{8}$'
+          maxLength: 8
+          example: '20260805'
+        transactionDateTime:
+          type: string
+          pattern: '^[0-9]{8}$'
+          maxLength: 8
+          example: '15061655'
+        postingDayType:
+          type: string
+          enum: [A, B]
+          maxLength: 1
+        postingDate:
+          type: string
+          pattern: '^[0-9]{8}$'
+          maxLength: 8
+          example: '20260805'
+        paymentSourceCode:
+          type: string
+          pattern: '^[A-Z0-9]{1,5}$'
+          minLength: 1
+          maxLength: 5
+          example: 2500P
+        operationType:
+          type: string
+          enum: [A, B]
+          maxLength: 1
+          example: A
+        amount:
+          type: string
+          pattern: '^[0-9]{1,12}$'
+          minLength: 1
+          maxLength: 12
+          example: '0000011758'
+        sequenceNumber:
+          type: string
+          minLength: 13
+          maxLength: 32
+          pattern: '^[A-Za-z0-9_]{13,32}$'
+          example: A1234567890000015061655
+    CoreCashDepositRollbackRequest:
+      allOf:
+        - $ref: '#/components/schemas/CoreCashDepositRequest'
+      required:
+        - rollbackSequenceNumber
+      properties:
+        rollbackSequenceNumber:
+          type: string
+          minLength: 13
+          maxLength: 40
+          pattern: '^[A-Za-z0-9_]{13,40}$'
+          example: CA_RB_A1234567890000015061655
+    CoreCashDepositResponse:
+      type: object
+      required:
+        - track_id
+        - status
+      properties:
+        track_id:
+          type: string
+        status:
+          type: integer
+          enum: [0, 1]
+          description: 業務成敗碼（0=成功 / 1=業務拒絕）
+        errors:
+          type: array
+          nullable: true
+          items:
+            $ref: '#/components/schemas/ErrorDetail'
+        result:
+          type: object
+          nullable: true
+          properties:
+            partyId:
+              type: string
+            branchCode:
+              type: string
+            operationType:
+              type: string
+              enum: [A, B]
+            amount:
+              type: string
+            sequenceNumber:
+              type: string
+    ErrorDetail:
+      type: object
+      required:
+        - error_code
+        - message
+      properties:
+        error_code:
+          type: string
+        message:
+          type: string

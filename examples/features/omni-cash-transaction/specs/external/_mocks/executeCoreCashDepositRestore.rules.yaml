@@ -1,0 +1,29 @@
+# executeCoreCashDepositRestore.rules.yaml
+# 對應 operation: POST /CoreAccount/{creditcardid}/CashDeposit/Restore
+# 用於主動取消時，若信用卡沖銷失敗，將先前已沖正之核心現金入帳「還原／再入帳」（operationType=A）
+# 覆蓋場景: B6（還原成功）/ B7（還原失敗）
+
+# B7 取消還原失敗：amount 為 0000000006 → status: 1 / E0052
+- when: "#root['amount'] == '0000000006'"
+  httpcode: 200
+  body:
+    track_id: core_rs_track_b7
+    status: 1
+    errors:
+      - error_code: E0052
+        message: 核心沖正還原失敗
+    result: null
+
+# Catch-all：預設還原成功（動態回顯請求值）
+- when: 'true'
+  httpcode: 200
+  body:
+    track_id: "core_rs_${#root['sequenceNumber']}"
+    status: 0
+    errors: null
+    result:
+      partyId: "${#root['partyId']}"
+      branchCode: "${#root['branchCode']}"
+      operationType: A
+      amount: "${#root['amount']}"
+      sequenceNumber: "CA_RS_${#root['sequenceNumber']}"

@@ -1,0 +1,51 @@
+# executeCreditCardRepayment.rules.yaml
+# 對應 operation: POST /CreditCard/{creditcardid}/Repayment/Execute
+# 覆蓋場景: A1（成功）/ A3（CC 還款失敗）/ A4（CC 還款失敗 + 核心回沖失敗）/ A5（CC 主機 500）/ UN 查證（0000000007~0000000009）
+# 規則由上而下第一條命中者勝；末條為 catch-all 預設成功（動態回顯請求值）
+
+# A3/A4 CC 還款失敗：amount 為 0000000002、0000000003 → status: 1 / E0031
+- when: "#root['amount'] == '0000000002' or #root['amount'] == '0000000003'"
+  httpcode: 200
+  body:
+    track_id: cc_track_003
+    status: 1
+    errors:
+      - error_code: E0031
+        message: 信用卡主機還款業務拒絕（卡片狀態不符或超額）
+    result: null
+
+# UN 逾時/500 先查證後補償測試哨兵（0000000007=反查成功 / 0000000008=反查查無安全回沖 / 0000000009=反查亦逾時轉待查證）
+- when: "#root['amount'] == '0000000007' or #root['amount'] == '0000000008' or #root['amount'] == '0000000009'"
+  httpcode: 503
+  body:
+    track_id: cc_track_un
+    status: 1
+    errors:
+      - error_code: E9503
+        message: 信用卡主機暫時無法回應（模擬通訊逾時 UN）
+    result: null
+
+# A5 CC 主機系統異常 500：amount 為 999999999500
+- when: "#root['amount'] == '999999999500'"
+  httpcode: 500
+  body:
+    track_id: cc_track_005
+    status: 1
+    errors:
+      - error_code: E9001
+        message: 信用卡主機系統異常
+    result: null
+
+# Catch-all：預設成功（動態回顯請求值）
+- when: 'true'
+  httpcode: 200
+  body:
+    track_id: "cc_${#root['sequenceNumber']}"
+    status: 0
+    errors: null
+    result:
+      partyId: "${#root['partyId']}"
+      branchCode: "${#root['branchCode']}"
+      operationType: A
+      amount: "${#root['amount']}"
+      sequenceNumber: "CC_${#root['sequenceNumber']}"

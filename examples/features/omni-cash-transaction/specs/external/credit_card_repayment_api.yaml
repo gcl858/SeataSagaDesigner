@@ -1,0 +1,212 @@
+openapi: 3.0.3
+info:
+  title: Credit Card Repayment Host API
+  version: 1.0.0
+  description: |
+    信用卡主機：持卡人額度還款（operationType=A）與沖銷（operationType=B）。
+    非對外 workflow 入口；由 Child workflow 透過 MyOpenApiService 調用。
+    Mock 採 sonata-mock :8091 強制方案 B 碎檔。
+servers:
+  - url: http://localhost:8091
+paths:
+  /CreditCard/{creditcardid}/Repayment/Execute:
+    post:
+      operationId: executeCreditCardRepayment
+      x-mock-rules-include: ./_mocks/executeCreditCardRepayment.rules.yaml
+      x-mock-rules: []
+      parameters:
+        - $ref: '#/components/parameters/CreditcardId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreditCardRepaymentRequest'
+      responses:
+        '200':
+          description: Host response (含 status 0/1 業務碼)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreditCardRepaymentResponse'
+        '500':
+          description: 信用卡主機系統異常
+  /CreditCard/{creditcardid}/Repayment/Rollback:
+    post:
+      operationId: executeCreditCardRepaymentRollback
+      x-mock-rules-include: ./_mocks/executeCreditCardRepaymentRollback.rules.yaml
+      x-mock-rules: []
+      parameters:
+        - $ref: '#/components/parameters/CreditcardId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreditCardRepaymentRequest'
+      responses:
+        '200':
+          description: Host response (含 status 0/1 業務碼)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreditCardRepaymentResponse'
+        '500':
+          description: 信用卡主機系統異常
+  /CreditCard/{creditcardid}/Repayment/Query:
+    post:
+      operationId: queryCreditCardRepaymentStatus
+      x-mock-rules-include: ./_mocks/queryCreditCardRepaymentStatus.rules.yaml
+      x-mock-rules: []
+      parameters:
+        - $ref: '#/components/parameters/CreditcardId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - sequenceNumber
+              properties:
+                sequenceNumber:
+                  type: string
+                partyId:
+                  type: string
+                amount:
+                  type: string
+      responses:
+        '200':
+          description: 信用卡主機交易狀態反查結果（hostTxStatus=SUCCESS|NOT_FOUND|FAILED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreditCardRepaymentResponse'
+        '500':
+          description: 信用卡主機查詢異常
+components:
+  parameters:
+    CreditcardId:
+      name: creditcardid
+      in: path
+      required: true
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 32
+  schemas:
+    CreditCardRepaymentRequest:
+      type: object
+      required:
+        - partyId
+        - branchCode
+        - transactionDate
+        - transactionDateTime
+        - postingDayType
+        - postingDate
+        - paymentSourceCode
+        - operationType
+        - amount
+        - sequenceNumber
+      properties:
+        partyId:
+          type: string
+          minLength: 1
+          maxLength: 32
+          example: A123456789
+        branchCode:
+          type: string
+          pattern: '^[0-9]{3}$'
+          maxLength: 3
+          example: '070'
+        transactionDate:
+          type: string
+          pattern: '^[0-9]{8}$'
+          maxLength: 8
+          example: '20260805'
+        transactionDateTime:
+          type: string
+          pattern: '^[0-9]{8}$'
+          maxLength: 8
+          example: '15061655'
+        postingDayType:
+          type: string
+          enum: [A, B]
+          maxLength: 1
+        postingDate:
+          type: string
+          pattern: '^[0-9]{8}$'
+          maxLength: 8
+          example: '20260805'
+        paymentSourceCode:
+          type: string
+          pattern: '^[A-Z0-9]{1,5}$'
+          minLength: 1
+          maxLength: 5
+          example: 2500P
+        operationType:
+          type: string
+          enum: [A, B]
+          maxLength: 1
+          example: A
+        amount:
+          type: string
+          pattern: '^[0-9]{1,12}$'
+          minLength: 1
+          maxLength: 12
+          example: '0000011758'
+        sequenceNumber:
+          type: string
+          minLength: 13
+          maxLength: 32
+          pattern: '^[A-Za-z0-9_]{13,32}$'
+          example: A1234567890000015061655
+        rollbackSequenceNumber:
+          type: string
+          minLength: 13
+          maxLength: 40
+          pattern: '^[A-Za-z0-9_]{13,40}$'
+          nullable: true
+          example: CC_RB_A1234567890000015061655
+    CreditCardRepaymentResponse:
+      type: object
+      required:
+        - track_id
+        - status
+      properties:
+        track_id:
+          type: string
+        status:
+          type: integer
+          enum: [0, 1]
+          description: 業務成敗碼（0=成功 / 1=業務拒絕）
+        errors:
+          type: array
+          nullable: true
+          items:
+            $ref: '#/components/schemas/ErrorDetail'
+        result:
+          type: object
+          nullable: true
+          properties:
+            partyId:
+              type: string
+            branchCode:
+              type: string
+            operationType:
+              type: string
+              enum: [A, B]
+            amount:
+              type: string
+            sequenceNumber:
+              type: string
+    ErrorDetail:
+      type: object
+      required:
+        - error_code
+        - message
+      properties:
+        error_code:
+          type: string
+        message:
+          type: string

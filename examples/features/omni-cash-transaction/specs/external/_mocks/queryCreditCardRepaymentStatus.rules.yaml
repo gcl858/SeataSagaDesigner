@@ -1,0 +1,50 @@
+# queryCreditCardRepaymentStatus.rules.yaml
+# 對應 operation: POST /CreditCard/{creditcardid}/Repayment/Query
+# 用於 CallCreditCardForward 遭遇 UN（逾時/5xx）時之「先查證後補償」機制
+
+# 0000000007：主機其實已入帳成功（避免盲目回沖導致單邊帳損失）
+- when: "#root['amount'] == '0000000007'"
+  httpcode: 200
+  body:
+    track_id: "cc_qry_${#root['sequenceNumber']}"
+    status: 0
+    errors: null
+    result:
+      hostTxStatus: SUCCESS
+      amount: "${#root['amount']}"
+      sequenceNumber: "${#root['sequenceNumber']}"
+
+# 0000000008：主機明確查無交易，可安全觸發核心回沖
+- when: "#root['amount'] == '0000000008'"
+  httpcode: 200
+  body:
+    track_id: "cc_qry_${#root['sequenceNumber']}"
+    status: 0
+    errors: null
+    result:
+      hostTxStatus: NOT_FOUND
+      amount: "${#root['amount']}"
+      sequenceNumber: "${#root['sequenceNumber']}"
+
+# 0000000009：反查也失敗/逾時 → 轉入 PENDING_RECONCILIATION 待查證佇列
+- when: "#root['amount'] == '0000000009'"
+  httpcode: 503
+  body:
+    track_id: "cc_qry_err_${#root['sequenceNumber']}"
+    status: 1
+    errors:
+      - error_code: E9504
+        message: 信用卡主機反查服務逾時
+    result: null
+
+# Catch-all：預設查無交易
+- when: 'true'
+  httpcode: 200
+  body:
+    track_id: "cc_qry_${#root['sequenceNumber']}"
+    status: 0
+    errors: null
+    result:
+      hostTxStatus: NOT_FOUND
+      amount: "${#root['amount']}"
+      sequenceNumber: "${#root['sequenceNumber']}"
