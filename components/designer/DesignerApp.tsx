@@ -99,12 +99,19 @@ import SimulationPanel from './SimulationPanel';
 import ValidationDrawer from './ValidationDrawer';
 import VsCodeExtensionModal from './VsCodeExtensionModal';
 import AiLayoutModal from './AiLayoutModal';
+import {
+  RelationHighlightAnchor,
+  RelationHighlightScope,
+} from '@/lib/saga/relationHighlight';
 
 const DEFAULT_SPLIT_PANEL_WIDTH = 480;
 const MIN_SPLIT_PANEL_WIDTH = 340;
 const MAX_SPLIT_PANEL_WIDTH = 780;
 const SPLIT_WIDTH_STORAGE_KEY = 'seata_saga_split_panel_width';
 const DIAGRAM_HEADER_LEGEND_STORAGE_KEY = 'seata_saga_export_header_legend';
+const RELATION_HIGHLIGHT_ENABLED_STORAGE_KEY = 'seata_saga_relation_highlight_enabled';
+const RELATION_HIGHLIGHT_SCOPE_STORAGE_KEY = 'seata_saga_relation_highlight_scope';
+const RELATION_FLOW_ANIMATED_STORAGE_KEY = 'seata_saga_relation_flow_animated';
 
 function clampSplitPanelWidth(width: number): number {
   const viewportCap =
@@ -287,6 +294,14 @@ export default function DesignerApp() {
   const [vscodeModalOpen, setVscodeModalOpen] = useState<boolean>(false);
   const [aiLayoutOpen, setAiLayoutOpen] = useState<boolean>(false);
   const [layoutFitNonce, setLayoutFitNonce] = useState<number>(0);
+  const [relationHighlightEnabled, setRelationHighlightEnabled] =
+    useState<boolean>(true);
+  const [relationHighlightScope, setRelationHighlightScope] =
+    useState<RelationHighlightScope>('direct');
+  const [relationFlowAnimated, setRelationFlowAnimated] =
+    useState<boolean>(true);
+  const [pinnedRelationAnchor, setPinnedRelationAnchor] =
+    useState<RelationHighlightAnchor | null>(null);
   const [isFileDragOver, setIsFileDragOver] = useState<boolean>(false);
   const [importedBundleSummary, setImportedBundleSummary] =
     useState<ImportedBundleResult | null>(null);
@@ -315,7 +330,7 @@ export default function DesignerApp() {
     cursorSyncEnabled: true,
   });
 
-  // Restore saved Split View width after hydration
+  // Restore saved Split View width and Relation Spotlight preferences after hydration
   useEffect(() => {
     let cancelled = false;
     const rafId = requestAnimationFrame(() => {
@@ -327,6 +342,24 @@ export default function DesignerApp() {
           if (Number.isFinite(parsed) && parsed >= MIN_SPLIT_PANEL_WIDTH) {
             setSplitPanelWidth(clampSplitPanelWidth(parsed));
           }
+        }
+        const savedRelEnabled = window.localStorage.getItem(
+          RELATION_HIGHLIGHT_ENABLED_STORAGE_KEY
+        );
+        if (savedRelEnabled === '0') {
+          setRelationHighlightEnabled(false);
+        }
+        const savedRelScope = window.localStorage.getItem(
+          RELATION_HIGHLIGHT_SCOPE_STORAGE_KEY
+        );
+        if (savedRelScope === 'direct' || savedRelScope === 'lineage') {
+          setRelationHighlightScope(savedRelScope);
+        }
+        const savedRelFlow = window.localStorage.getItem(
+          RELATION_FLOW_ANIMATED_STORAGE_KEY
+        );
+        if (savedRelFlow === '0') {
+          setRelationFlowAnimated(false);
         }
       } catch {
         // Ignore storage errors in sandboxed iframes
@@ -596,6 +629,7 @@ export default function DesignerApp() {
       setWorkspace(result.workspace);
       setSelectedNodeId(null);
       setSelectedEdgeId(null);
+      setPinnedRelationAnchor(null);
       setSimResult(null);
       setActiveSimStepIdx(null);
       setMode('select');
@@ -664,6 +698,7 @@ export default function DesignerApp() {
       setWorkspace(nextWs);
       setSelectedNodeId(restoredNodeId);
       setSelectedEdgeId(null);
+      setPinnedRelationAnchor(null);
       if (restoredNodeId) {
         setSelectionNonce((n) => n + 1);
       }
@@ -679,7 +714,99 @@ export default function DesignerApp() {
     handleNavigateToStackIndex(workspace.navStack.length - 2);
   }, [workspace.navStack.length, handleNavigateToStackIndex]);
 
-  // Keyboard shortcuts (Undo / Redo / Escape / Alt+Left to return to parent)
+  const handleToggleRelationHighlight = useCallback(() => {
+    setRelationHighlightEnabled((prev) => {
+      const next = !prev;
+      if (!next) {
+        setPinnedRelationAnchor(null);
+      }
+      try {
+        window.localStorage.setItem(
+          RELATION_HIGHLIGHT_ENABLED_STORAGE_KEY,
+          next ? '1' : '0'
+        );
+      } catch {
+        // Ignore storage errors
+      }
+      showNotice(
+        next
+          ? locale === 'zh-TW'
+            ? '已開啟畫布關聯高亮（按 H 切換）'
+            : 'Canvas relation spotlight enabled (press H to toggle)'
+          : locale === 'zh-TW'
+            ? '已關閉畫布關聯高亮（按 H 切換）'
+            : 'Canvas relation spotlight disabled (press H to toggle)'
+      );
+      return next;
+    });
+  }, [locale, showNotice]);
+
+  const handleChangeRelationScope = useCallback(
+    (nextScope: RelationHighlightScope) => {
+      setRelationHighlightScope(nextScope);
+      try {
+        window.localStorage.setItem(
+          RELATION_HIGHLIGHT_SCOPE_STORAGE_KEY,
+          nextScope
+        );
+      } catch {
+        // Ignore storage errors
+      }
+    },
+    []
+  );
+
+  const handleToggleRelationFlow = useCallback(() => {
+    setRelationFlowAnimated((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(
+          RELATION_FLOW_ANIMATED_STORAGE_KEY,
+          next ? '1' : '0'
+        );
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  }, []);
+
+  const handleTogglePinRelation = useCallback(
+    (anchor: RelationHighlightAnchor | null) => {
+      setPinnedRelationAnchor(anchor);
+      showNotice(
+        anchor
+          ? locale === 'zh-TW'
+            ? '已釘選目前關聯高亮焦點（按 P 解除）'
+            : 'Pinned current relation spotlight (press P to unpin)'
+          : locale === 'zh-TW'
+            ? '已解除關聯高亮釘選'
+            : 'Unpinned relation spotlight'
+      );
+    },
+    [locale, showNotice]
+  );
+
+  const handleJumpToRelationNode = useCallback((nodeId: string) => {
+    setSelectionOrigin('canvas');
+    setSelectedNodeId(nodeId);
+    setSelectedEdgeId(null);
+    setSelectionNonce((n) => n + 1);
+    setCanvasFocusRequest((prev) => ({
+      kind: 'node',
+      id: nodeId,
+      forceCenter: true,
+      nonce: (prev?.nonce ?? 0) + 1,
+    }));
+  }, []);
+
+  const handleClearRelationFocus = useCallback(() => {
+    setPinnedRelationAnchor(null);
+    setSelectedNodeId(null);
+    setSelectedEdgeId(null);
+  }, []);
+
+  // Keyboard shortcuts (Undo / Redo / Escape / Alt+Left / H, L, P for Spotlight)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -691,11 +818,12 @@ export default function DesignerApp() {
           target.isContentEditable);
       if (isEditingInput) return;
 
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+      const lowerKey = e.key.toLowerCase();
+      if ((e.ctrlKey || e.metaKey) && lowerKey === 'z') {
         e.preventDefault();
         if (e.shiftKey) handleRedo();
         else handleUndo();
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
+      } else if ((e.ctrlKey || e.metaKey) && lowerKey === 'y') {
         e.preventDefault();
         handleRedo();
       } else if (e.altKey && e.key === 'ArrowLeft') {
@@ -703,13 +831,53 @@ export default function DesignerApp() {
           e.preventDefault();
           handleReturnToParent();
         }
+      } else if (!e.ctrlKey && !e.metaKey && !e.altKey && lowerKey === 'h') {
+        e.preventDefault();
+        handleToggleRelationHighlight();
+      } else if (!e.ctrlKey && !e.metaKey && !e.altKey && lowerKey === 'l') {
+        if (relationHighlightEnabled) {
+          e.preventDefault();
+          handleChangeRelationScope(
+            relationHighlightScope === 'direct' ? 'lineage' : 'direct'
+          );
+        }
+      } else if (!e.ctrlKey && !e.metaKey && !e.altKey && lowerKey === 'p') {
+        if (relationHighlightEnabled) {
+          e.preventDefault();
+          if (pinnedRelationAnchor) {
+            handleTogglePinRelation(null);
+          } else if (selectedNodeId) {
+            handleTogglePinRelation({ kind: 'node', id: selectedNodeId });
+          } else if (selectedEdgeId) {
+            handleTogglePinRelation({ kind: 'edge', id: selectedEdgeId });
+          }
+        }
       } else if (e.key === 'Escape') {
-        setMode('select');
+        if (mode !== 'select') {
+          setMode('select');
+        } else if (pinnedRelationAnchor || selectedNodeId || selectedEdgeId) {
+          handleClearRelationFocus();
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleUndo, handleRedo, handleReturnToParent, workspace.navStack.length]);
+  }, [
+    handleUndo,
+    handleRedo,
+    handleReturnToParent,
+    workspace.navStack.length,
+    handleToggleRelationHighlight,
+    handleChangeRelationScope,
+    handleTogglePinRelation,
+    handleClearRelationFocus,
+    relationHighlightEnabled,
+    relationHighlightScope,
+    pinnedRelationAnchor,
+    selectedNodeId,
+    selectedEdgeId,
+    mode,
+  ]);
 
   const validationIssues = useMemo(
     () => validateSagaGraph(graph, { availableMachineNames }),
@@ -754,6 +922,7 @@ export default function DesignerApp() {
     );
     setSelectedNodeId(null);
     setSelectedEdgeId(null);
+    setPinnedRelationAnchor(null);
     setSimInputText(JSON.stringify(tpl.defaultInputContext, null, 2));
     setSimOverrides({});
     setSimResult(null);
@@ -964,7 +1133,14 @@ export default function DesignerApp() {
           ),
         };
       });
-      if (trimmed) setSelectedNodeId(trimmed);
+      if (trimmed) {
+        setSelectedNodeId(trimmed);
+        setPinnedRelationAnchor((prev) =>
+          prev && prev.kind === 'node' && prev.id === nodeId
+            ? { kind: 'node', id: trimmed }
+            : prev
+        );
+      }
     },
     [commitGraph]
   );
@@ -979,6 +1155,9 @@ export default function DesignerApp() {
         ),
       }));
       if (selectedNodeId === nodeId) setSelectedNodeId(null);
+      setPinnedRelationAnchor((prev) =>
+        prev && prev.kind === 'node' && prev.id === nodeId ? null : prev
+      );
     },
     [commitGraph, selectedNodeId]
   );
@@ -2318,6 +2497,16 @@ export default function DesignerApp() {
               onDeleteNode={handleDeleteNode}
               onChangeMode={setMode}
               onOpenSubStateMachine={handleOpenSubStateMachine}
+              relationHighlightEnabled={relationHighlightEnabled}
+              relationHighlightScope={relationHighlightScope}
+              relationFlowAnimated={relationFlowAnimated}
+              pinnedRelationAnchor={pinnedRelationAnchor}
+              onToggleRelationHighlight={handleToggleRelationHighlight}
+              onChangeRelationScope={handleChangeRelationScope}
+              onToggleRelationFlow={handleToggleRelationFlow}
+              onTogglePinRelation={handleTogglePinRelation}
+              onJumpToRelationNode={handleJumpToRelationNode}
+              onClearRelationFocus={handleClearRelationFocus}
             />
 
             {validationOpen && (

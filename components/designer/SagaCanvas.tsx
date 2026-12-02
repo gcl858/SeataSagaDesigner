@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence } from 'motion/react';
 import {
   ZoomIn,
   ZoomOut,
@@ -20,6 +21,7 @@ import {
   Play,
   CornerDownRight,
   FolderOpen,
+  Pin,
 } from 'lucide-react';
 import {
   EdgeAnchorOverride,
@@ -41,6 +43,13 @@ import {
 import { InteractionMode } from './ElementPalette';
 import { Locale, UI_COPY } from '@/lib/saga/i18n';
 import { computeSmartPanForBounds, ViewportBounds } from '@/lib/saga/sourceLocator';
+import {
+  computeNodeRelationHighlight,
+  RelationHighlightAnchor,
+  RelationHighlightScope,
+} from '@/lib/saga/relationHighlight';
+import CanvasRelationBar from './CanvasRelationBar';
+import CanvasSpotlightControl from './CanvasSpotlightControl';
 
 export interface CanvasFocusRequest {
   kind: 'node' | 'edge';
@@ -75,6 +84,16 @@ interface SagaCanvasProps {
   availableMachineNames?: ReadonlySet<string>;
   onOpenSubStateMachine?: (nodeId: string) => void;
   focusRequest?: CanvasFocusRequest | null;
+  relationHighlightEnabled?: boolean;
+  relationHighlightScope?: RelationHighlightScope;
+  relationFlowAnimated?: boolean;
+  pinnedRelationAnchor?: RelationHighlightAnchor | null;
+  onToggleRelationHighlight?: () => void;
+  onChangeRelationScope?: (scope: RelationHighlightScope) => void;
+  onToggleRelationFlow?: () => void;
+  onTogglePinRelation?: (anchor: RelationHighlightAnchor | null) => void;
+  onJumpToRelationNode?: (nodeId: string) => void;
+  onClearRelationFocus?: () => void;
 }
 
 export default function SagaCanvas({
@@ -99,6 +118,16 @@ export default function SagaCanvas({
   availableMachineNames,
   onOpenSubStateMachine,
   focusRequest = null,
+  relationHighlightEnabled = true,
+  relationHighlightScope = 'direct',
+  relationFlowAnimated = true,
+  pinnedRelationAnchor = null,
+  onToggleRelationHighlight,
+  onChangeRelationScope,
+  onToggleRelationFlow,
+  onTogglePinRelation,
+  onJumpToRelationNode,
+  onClearRelationFocus,
 }: SagaCanvasProps) {
   const t = UI_COPY[locale];
   const containerRef = useRef<HTMLDivElement>(null);
@@ -201,6 +230,77 @@ export default function SagaCanvas({
       sliced.length > 0 ? sliced[sliced.length - 1].nodeId : null;
     return { visitedNodes, visitedEdges, compensatedNodes, activeNodeId };
   }, [simulationResult, activeSimStepIndex]);
+
+  const hasActiveSimulation = simulationResult !== null;
+
+  const effectiveRelationAnchor = useMemo<RelationHighlightAnchor | null>(() => {
+    if (!relationHighlightEnabled || hasActiveSimulation) return null;
+    if (pinnedRelationAnchor) {
+      if (
+        pinnedRelationAnchor.kind === 'node' &&
+        nodeMap.has(pinnedRelationAnchor.id)
+      ) {
+        return pinnedRelationAnchor;
+      }
+      if (
+        pinnedRelationAnchor.kind === 'edge' &&
+        graph.edges.some((e) => e.id === pinnedRelationAnchor.id)
+      ) {
+        return pinnedRelationAnchor;
+      }
+    }
+    if (selectedNodeId && nodeMap.has(selectedNodeId)) {
+      return { kind: 'node', id: selectedNodeId };
+    }
+    if (selectedEdgeId && graph.edges.some((e) => e.id === selectedEdgeId)) {
+      return { kind: 'edge', id: selectedEdgeId };
+    }
+    return null;
+  }, [
+    relationHighlightEnabled,
+    hasActiveSimulation,
+    pinnedRelationAnchor,
+    selectedNodeId,
+    selectedEdgeId,
+    nodeMap,
+    graph.edges,
+  ]);
+
+  const relationHighlight = useMemo(
+    () =>
+      computeNodeRelationHighlight(
+        graph,
+        effectiveRelationAnchor,
+        relationHighlightScope
+      ),
+    [graph, effectiveRelationAnchor, relationHighlightScope]
+  );
+
+  const isPinnedEffective = Boolean(
+    pinnedRelationAnchor &&
+      effectiveRelationAnchor &&
+      pinnedRelationAnchor.kind === effectiveRelationAnchor.kind &&
+      pinnedRelationAnchor.id === effectiveRelationAnchor.id
+  );
+
+  // Render dimmed edges underneath highlighted edges so focused paths stay visually crisp
+  const orderedEdges = useMemo(() => {
+    if (!relationHighlight.active) return graph.edges;
+    const dimmed: SagaEdge[] = [];
+    const highlighted: SagaEdge[] = [];
+    const topPriority: SagaEdge[] = [];
+    graph.edges.forEach((edge) => {
+      const rel = relationHighlight.edgeHighlights.get(edge.id);
+      if (selectedEdgeId === edge.id || rel?.direction === 'focus') {
+        topPriority.push(edge);
+      } else if (rel) {
+        highlighted.push(edge);
+      } else {
+        dimmed.push(edge);
+      }
+    });
+    return [...dimmed, ...highlighted, ...topPriority];
+  }, [graph.edges, relationHighlight, selectedEdgeId]);
 
   const screenToCanvas = useCallback(
     (clientX: number, clientY: number): Point => {
@@ -636,6 +736,47 @@ export default function SagaCanvas({
         </div>
       )}
 
+      {/* Top-Center Floating Upstream/Downstream Quick-Jump Bar */}
+      <AnimatePresence>
+        {relationHighlight.active && !connectingFrom && (
+          <CanvasRelationBar
+            highlight={relationHighlight}
+            isPinned={isPinnedEffective}
+            locale={locale}
+            hasBannerAbove={mode !== 'select'}
+            onJumpToNode={(nodeId) => {
+              if (onJumpToRelationNode) {
+                onJumpToRelationNode(nodeId);
+              } else {
+                onSelectNode(nodeId);
+              }
+            }}
+            onToggleScope={() =>
+              onChangeRelationScope?.(
+                relationHighlightScope === 'direct' ? 'lineage' : 'direct'
+              )
+            }
+            onTogglePin={() => {
+              if (!onTogglePinRelation) return;
+              if (isPinnedEffective) {
+                onTogglePinRelation(null);
+              } else if (effectiveRelationAnchor) {
+                onTogglePinRelation(effectiveRelationAnchor);
+              }
+            }}
+            onClear={() => {
+              if (onClearRelationFocus) {
+                onClearRelationFocus();
+              } else {
+                onTogglePinRelation?.(null);
+                onSelectNode(null);
+                onSelectEdge(null);
+              }
+            }}
+          />
+        )}
+      </AnimatePresence>
+
       {/* Transform Viewport */}
       <div
         data-canvas-bg="true"
@@ -708,17 +849,53 @@ export default function SagaCanvas({
             >
               <path d="M 0 1 L 10 5 L 0 9 z" fill="#059669" />
             </marker>
+            <marker
+              id="arrow-upstream"
+              viewBox="0 0 10 10"
+              refX="8.5"
+              refY="5"
+              markerWidth="7"
+              markerHeight="7"
+              orient="auto-start-reverse"
+            >
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#0891B2" />
+            </marker>
+            <marker
+              id="arrow-downstream"
+              viewBox="0 0 10 10"
+              refX="8.5"
+              refY="5"
+              markerWidth="7"
+              markerHeight="7"
+              orient="auto-start-reverse"
+            >
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#059669" />
+            </marker>
+            <marker
+              id="arrow-both"
+              viewBox="0 0 10 10"
+              refX="8.5"
+              refY="5"
+              markerWidth="7"
+              markerHeight="7"
+              orient="auto-start-reverse"
+            >
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#7C3AED" />
+            </marker>
           </defs>
 
-          {graph.edges.map((edge) => {
+          {orderedEdges.map((edge) => {
             const route = routedEdges.get(edge.id);
             if (!route) return null;
             const { path, start } = route;
 
             const isSelected = selectedEdgeId === edge.id;
             const isSimVisited = simHighlights.visitedEdges.has(edge.id);
+            const edgeRel = relationHighlight.edgeHighlights.get(edge.id);
+            const isRelHighlighted = Boolean(edgeRel);
+            const isRelDimmed = relationHighlight.active && !isRelHighlighted;
 
-            const stroke = isSelected
+            const stroke = isSelected || edgeRel?.direction === 'focus'
               ? '#2563EB'
               : isSimVisited
                 ? edge.type === 'Compensation'
@@ -726,13 +903,23 @@ export default function SagaCanvas({
                   : edge.type === 'Catch'
                     ? '#D97706'
                     : '#059669'
-                : edge.type === 'Compensation'
-                  ? '#6366F1'
-                  : edge.type === 'Catch'
-                    ? '#D97706'
-                    : '#64748B';
+                : edgeRel
+                  ? edge.type === 'Compensation'
+                    ? '#4F46E5'
+                    : edge.type === 'Catch'
+                      ? '#D97706'
+                      : edgeRel.direction === 'upstream'
+                        ? '#0891B2'
+                        : edgeRel.direction === 'downstream'
+                          ? '#059669'
+                          : '#7C3AED'
+                  : edge.type === 'Compensation'
+                    ? '#6366F1'
+                    : edge.type === 'Catch'
+                      ? '#D97706'
+                      : '#64748B';
 
-            const markerEnd = isSelected
+            const markerEnd = isSelected || edgeRel?.direction === 'focus'
               ? 'url(#arrow-selected)'
               : isSimVisited
                 ? edge.type === 'Compensation'
@@ -740,11 +927,34 @@ export default function SagaCanvas({
                   : edge.type === 'Catch'
                     ? 'url(#arrow-catch)'
                     : 'url(#arrow-sim)'
+                : edgeRel
+                  ? edge.type === 'Compensation'
+                    ? 'url(#arrow-comp)'
+                    : edge.type === 'Catch'
+                      ? 'url(#arrow-catch)'
+                      : edgeRel.direction === 'upstream'
+                        ? 'url(#arrow-upstream)'
+                        : edgeRel.direction === 'downstream'
+                          ? 'url(#arrow-downstream)'
+                          : 'url(#arrow-both)'
+                  : edge.type === 'Compensation'
+                    ? 'url(#arrow-comp)'
+                    : edge.type === 'Catch'
+                      ? 'url(#arrow-catch)'
+                      : 'url(#arrow-default)';
+
+            const flowOverlayStroke =
+              isSelected || edgeRel?.direction === 'focus'
+                ? '#93C5FD'
                 : edge.type === 'Compensation'
-                  ? 'url(#arrow-comp)'
+                  ? '#A5B4FC'
                   : edge.type === 'Catch'
-                    ? 'url(#arrow-catch)'
-                    : 'url(#arrow-default)';
+                    ? '#FCD34D'
+                    : edgeRel?.direction === 'upstream'
+                      ? '#67E8F9'
+                      : edgeRel?.direction === 'downstream'
+                        ? '#6EE7B7'
+                        : '#C4B5FD';
 
             const strokeDasharray =
               edge.type === 'Compensation'
@@ -764,7 +974,13 @@ export default function SagaCanvas({
                 key={edge.id}
                 data-testid={`saga-edge-${edge.id}`}
                 data-selected={isSelected ? 'true' : 'false'}
-                className="pointer-events-auto"
+                data-relation-direction={
+                  edgeRel?.direction ?? (isRelDimmed ? 'dimmed' : 'none')
+                }
+                style={{
+                  opacity: isRelDimmed ? 0.16 : 1,
+                }}
+                className="pointer-events-auto transition-opacity duration-200 ease-[cubic-bezier(0.16,1,0.3,1)]"
               >
                 {/* Soft single-pulse locate halo when synced from source/validation */}
                 {isEdgePulseTarget && (
@@ -794,7 +1010,9 @@ export default function SagaCanvas({
                   d={path}
                   fill="none"
                   stroke={stroke}
-                  strokeWidth={isSelected || isSimVisited ? 2.5 : 1.75}
+                  strokeWidth={
+                    isSelected || isSimVisited || isRelHighlighted ? 2.6 : 1.75
+                  }
                   strokeDasharray={strokeDasharray}
                   markerEnd={markerEnd}
                   className="cursor-pointer transition-colors"
@@ -803,6 +1021,16 @@ export default function SagaCanvas({
                     onSelectEdge(edge.id);
                   }}
                 />
+                {/* Subtle directional flow pulse overlay preserving solid/dashed base semantics */}
+                {isRelHighlighted && relationFlowAnimated && !hasActiveSimulation && (
+                  <path
+                    d={path}
+                    fill="none"
+                    stroke={flowOverlayStroke}
+                    strokeWidth={2.75}
+                    className="pointer-events-none saga-edge-flow-overlay"
+                  />
+                )}
                 {/* Default branch BPMN slash marker */}
                 {edge.type === 'Default' && (
                   <line
@@ -847,6 +1075,13 @@ export default function SagaCanvas({
           const isSimVisited = simHighlights.visitedNodes.has(node.id);
           const isSimCompensated = simHighlights.compensatedNodes.has(node.id);
 
+          const nodeRel = relationHighlight.nodeHighlights.get(node.id);
+          const isRelDimmed = relationHighlight.active && !nodeRel;
+          const isPinnedFocalNode =
+            isPinnedEffective &&
+            effectiveRelationAnchor?.kind === 'node' &&
+            effectiveRelationAnchor.id === node.id;
+
           const simRingClass = isSimActive
             ? 'ring-3 ring-blue-500 ring-offset-2 dark:ring-offset-slate-950'
             : isSimCompensated
@@ -854,6 +1089,18 @@ export default function SagaCanvas({
               : isSimVisited
                 ? 'ring-2 ring-emerald-500 ring-offset-1 dark:ring-offset-slate-950'
                 : '';
+
+          const relationRingClass = !hasActiveSimulation && nodeRel
+            ? nodeRel.role === 'focus'
+              ? 'ring-2 ring-blue-600 dark:ring-blue-400 ring-offset-2 dark:ring-offset-slate-950 shadow-sm'
+              : nodeRel.role === 'upstream'
+                ? 'ring-2 ring-cyan-600 dark:ring-cyan-400 ring-offset-2 dark:ring-offset-slate-950 shadow-sm'
+                : nodeRel.role === 'downstream'
+                  ? 'ring-2 ring-emerald-600 dark:ring-emerald-400 ring-offset-2 dark:ring-offset-slate-950 shadow-sm'
+                  : 'ring-2 ring-violet-600 dark:ring-violet-400 ring-offset-2 dark:ring-offset-slate-950 shadow-sm'
+            : '';
+
+          const secondaryRingClass = simRingClass || relationRingClass;
 
           const isCircle =
             node.type === 'StartState' ||
@@ -873,13 +1120,22 @@ export default function SagaCanvas({
               key={node.id}
               data-testid={`saga-node-${node.id}`}
               data-selected={isSelected ? 'true' : 'false'}
+              data-relation-role={
+                nodeRel?.role ?? (isRelDimmed ? 'dimmed' : 'none')
+              }
               style={{
                 left: node.x,
                 top: node.y,
                 width: node.width,
                 height: node.height,
               }}
-              className="absolute group"
+              className={`absolute group transition-[opacity,filter] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+                isRelDimmed
+                  ? 'opacity-25 saturate-50 hover:opacity-70'
+                  : nodeRel
+                    ? 'z-[5]'
+                    : ''
+              }`}
               onMouseDown={(e) => handleNodeMouseDown(e, node)}
             >
               {/* Circle Event Nodes */}
@@ -911,7 +1167,7 @@ export default function SagaCanvas({
                     } ${
                       isSelected
                         ? 'ring-2 ring-blue-600 ring-offset-2 dark:ring-offset-slate-950'
-                        : simRingClass
+                        : secondaryRingClass
                     }`}
                   >
                     {renderNodeIcon(node)}
@@ -951,7 +1207,7 @@ export default function SagaCanvas({
                     className={`w-[62px] h-[62px] rotate-45 rounded-md bg-amber-50 dark:bg-amber-950/60 border-2 border-amber-600 dark:border-amber-400 shadow-xs transition-shadow ${
                       isSelected
                         ? 'ring-2 ring-blue-600 ring-offset-2 dark:ring-offset-slate-950'
-                        : simRingClass
+                        : secondaryRingClass
                     }`}
                   />
                   <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none px-1">
@@ -1006,7 +1262,7 @@ export default function SagaCanvas({
                   } ${
                     isSelected
                       ? 'ring-2 ring-blue-600 border-blue-600 dark:border-blue-400'
-                      : simRingClass
+                      : secondaryRingClass
                   }`}
                 >
                   <div className="flex items-center justify-between gap-1.5 w-full">
@@ -1055,6 +1311,9 @@ export default function SagaCanvas({
               {nodeCatchAnchors.map(({ edge, anchor }) => {
                 const isCatchSelected = selectedEdgeId === edge.id;
                 const isCatchDragging = draggingCatchAnchor?.edgeId === edge.id;
+                const isCatchDimmed =
+                  relationHighlight.active &&
+                  !relationHighlight.edgeHighlights.has(edge.id);
                 const targetNode = nodeMap.get(edge.target);
                 const targetLabel = targetNode?.name ?? edge.target;
                 const tooltipText =
@@ -1099,7 +1358,9 @@ export default function SagaCanvas({
                       setDraggingCatchAnchor(null);
                       onUpdateEdgeAnchor?.(edge.id, undefined, true);
                     }}
-                    className={`absolute z-20 w-5 h-5 rounded-full flex items-center justify-center transition-shadow cursor-grab active:cursor-grabbing focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
+                    className={`absolute z-20 w-5 h-5 rounded-full flex items-center justify-center transition-[box-shadow,opacity,transform] cursor-grab active:cursor-grabbing focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
+                      isCatchDimmed ? 'opacity-25' : ''
+                    } ${
                       isCatchSelected || isCatchDragging
                         ? 'bg-amber-100 dark:bg-amber-900 border-2 border-blue-600 dark:border-blue-400 ring-2 ring-blue-500/40 scale-110'
                         : anchor.isCustom
@@ -1111,6 +1372,17 @@ export default function SagaCanvas({
                   </button>
                 );
               })}
+
+              {/* Pinned Spotlight Origin Marker */}
+              {isPinnedFocalNode && (
+                <div
+                  data-testid={`pinned-node-marker-${node.id}`}
+                  title={t.spotlightPinnedBadge}
+                  className="absolute -top-2 -left-2 z-20 w-4 h-4 rounded-full bg-blue-600 text-white flex items-center justify-center shadow-xs pointer-events-none"
+                >
+                  <Pin className="w-2.5 h-2.5" />
+                </div>
+              )}
 
               {/* Validation Error/Warning Marker */}
               {severity && (
@@ -1153,14 +1425,23 @@ export default function SagaCanvas({
             if (!route || !route.labelText) return null;
             const { labelText, labelPos } = route;
             const isSelected = selectedEdgeId === edge.id;
+            const edgeRel = relationHighlight.edgeHighlights.get(edge.id);
+            const isRelDimmed = relationHighlight.active && !edgeRel;
 
-            const colorCls = isSelected
-              ? 'text-blue-700 dark:text-blue-300 border-blue-400 dark:border-blue-500'
-              : edge.type === 'Compensation'
-                ? 'text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800'
-                : edge.type === 'Catch'
-                  ? 'text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800'
-                  : 'text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700';
+            const colorCls =
+              isSelected || edgeRel?.direction === 'focus'
+                ? 'text-blue-700 dark:text-blue-300 border-blue-400 dark:border-blue-500'
+                : edge.type === 'Compensation'
+                  ? 'text-indigo-700 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800'
+                  : edge.type === 'Catch'
+                    ? 'text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800'
+                    : edgeRel?.direction === 'upstream'
+                      ? 'text-cyan-800 dark:text-cyan-200 border-cyan-400/90 dark:border-cyan-500/80'
+                      : edgeRel?.direction === 'downstream'
+                        ? 'text-emerald-800 dark:text-emerald-200 border-emerald-400/90 dark:border-emerald-500/80'
+                        : edgeRel?.direction === 'both'
+                          ? 'text-violet-800 dark:text-violet-200 border-violet-400/90 dark:border-violet-500/80'
+                          : 'text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700';
 
             return (
               <button
@@ -1178,7 +1459,9 @@ export default function SagaCanvas({
                   ev.stopPropagation();
                   onSelectEdge(edge.id);
                 }}
-                className={`pointer-events-auto absolute px-2 py-0.5 rounded bg-white/95 dark:bg-slate-900/95 border text-[10.5px] font-mono font-medium whitespace-nowrap shadow-2xs cursor-pointer hover:border-blue-500 transition-colors ${colorCls}`}
+                className={`pointer-events-auto absolute px-2 py-0.5 rounded bg-white/95 dark:bg-slate-900/95 border text-[10.5px] font-mono font-medium whitespace-nowrap shadow-2xs cursor-pointer hover:border-blue-500 transition-[colors,opacity] duration-200 ${colorCls} ${
+                  isRelDimmed ? 'opacity-20 hover:opacity-80' : 'z-[2]'
+                }`}
               >
                 {labelText.length > 34 ? `${labelText.slice(0, 33)}…` : labelText}
               </button>
@@ -1288,13 +1571,30 @@ export default function SagaCanvas({
         )}
       </div>
 
-      {/* Bottom-left Legend & Hint */}
+      {/* Bottom-left Legend & Dynamic Spotlight Directional Key */}
       <div className="absolute bottom-3 left-3 z-10 hidden sm:flex items-center gap-3 px-3 py-1.5 rounded-lg bg-white/90 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800 text-[11px] text-slate-600 dark:text-slate-400 backdrop-blur-xs">
-        <span className="inline-flex items-center gap-1.5">
-          <span className="w-3 h-0.5 bg-slate-500 inline-block" />
-          Next / Choice
-        </span>
-        <span aria-hidden="true">·</span>
+        {relationHighlight.active ? (
+          <>
+            <span className="inline-flex items-center gap-1.5 text-cyan-700 dark:text-cyan-300 font-medium">
+              <span className="w-3 h-0.5 bg-cyan-600 dark:bg-cyan-400 inline-block" />
+              {t.spotlightUpstream}
+            </span>
+            <span aria-hidden="true">·</span>
+            <span className="inline-flex items-center gap-1.5 text-emerald-700 dark:text-emerald-300 font-medium">
+              <span className="w-3 h-0.5 bg-emerald-600 dark:bg-emerald-400 inline-block" />
+              {t.spotlightDownstream}
+            </span>
+            <span aria-hidden="true">·</span>
+          </>
+        ) : (
+          <>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-3 h-0.5 bg-slate-500 inline-block" />
+              Next / Choice
+            </span>
+            <span aria-hidden="true">·</span>
+          </>
+        )}
         <span className="inline-flex items-center gap-1.5">
           <span className="w-3 h-0 border-t-2 border-dashed border-indigo-500 inline-block" />
           CompensateState
@@ -1306,53 +1606,71 @@ export default function SagaCanvas({
         </span>
       </div>
 
-      {/* Bottom-right Zoom Controls */}
-      <div className="absolute bottom-3 right-3 z-10 flex items-center gap-1 p-1 rounded-lg bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-800 shadow-xs">
-        <button
-          type="button"
-          onClick={() =>
-            setZoom((z) => Math.max(0.15, Number((z - 0.1).toFixed(2))))
-          }
-          aria-label="Zoom out"
-          className="p-1.5 rounded hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer"
-        >
-          <ZoomOut className="w-3.5 h-3.5" />
-        </button>
-        <span className="px-1.5 text-xs font-mono tabular-nums text-slate-600 dark:text-slate-300 min-w-[44px] text-center">
-          {Math.round(zoom * 100)}%
-        </span>
-        <button
-          type="button"
-          onClick={() =>
-            setZoom((z) => Math.min(2, Number((z + 0.1).toFixed(2))))
-          }
-          aria-label="Zoom in"
-          className="p-1.5 rounded hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer"
-        >
-          <ZoomIn className="w-3.5 h-3.5" />
-        </button>
-        <button
-          type="button"
-          onClick={handleFitView}
-          aria-label={t.zoomFit}
-          title={t.zoomFit}
-          className="p-1.5 rounded hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer"
-        >
-          <Maximize2 className="w-3.5 h-3.5" />
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            cancelPanAnimation();
-            setZoom(1);
-            setPan({ x: 32, y: 24 });
-          }}
-          aria-label={t.zoomReset}
-          title={t.zoomReset}
-          className="p-1.5 rounded hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer"
-        >
-          <RotateCcw className="w-3.5 h-3.5" />
-        </button>
+      {/* Bottom-right Relation Spotlight Control + Zoom Controls */}
+      <div className="absolute bottom-3 right-3 z-20 flex items-center gap-2">
+        {onToggleRelationHighlight &&
+          onChangeRelationScope &&
+          onToggleRelationFlow && (
+            <CanvasSpotlightControl
+              enabled={relationHighlightEnabled}
+              scope={relationHighlightScope}
+              animateFlow={relationFlowAnimated}
+              isPinned={isPinnedEffective}
+              simulationActive={hasActiveSimulation}
+              locale={locale}
+              onToggleEnabled={onToggleRelationHighlight}
+              onChangeScope={onChangeRelationScope}
+              onToggleAnimateFlow={onToggleRelationFlow}
+            />
+          )}
+
+        <div className="flex items-center gap-1 p-1 rounded-lg bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-800 shadow-xs">
+          <button
+            type="button"
+            onClick={() =>
+              setZoom((z) => Math.max(0.15, Number((z - 0.1).toFixed(2))))
+            }
+            aria-label="Zoom out"
+            className="p-1.5 rounded hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer"
+          >
+            <ZoomOut className="w-3.5 h-3.5" />
+          </button>
+          <span className="px-1.5 text-xs font-mono tabular-nums text-slate-600 dark:text-slate-300 min-w-[44px] text-center">
+            {Math.round(zoom * 100)}%
+          </span>
+          <button
+            type="button"
+            onClick={() =>
+              setZoom((z) => Math.min(2, Number((z + 0.1).toFixed(2))))
+            }
+            aria-label="Zoom in"
+            className="p-1.5 rounded hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer"
+          >
+            <ZoomIn className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={handleFitView}
+            aria-label={t.zoomFit}
+            title={t.zoomFit}
+            className="p-1.5 rounded hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer"
+          >
+            <Maximize2 className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              cancelPanAnimation();
+              setZoom(1);
+              setPan({ x: 32, y: 24 });
+            }}
+            aria-label={t.zoomReset}
+            title={t.zoomReset}
+            className="p-1.5 rounded hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 cursor-pointer"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+          </button>
+        </div>
       </div>
     </div>
   );
