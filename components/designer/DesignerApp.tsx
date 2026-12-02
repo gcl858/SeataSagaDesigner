@@ -3036,6 +3036,7 @@ export default function DesignerApp() {
         onPrimaryExport={handlePrimaryExport}
         primaryExportLabel={primaryExportLabel}
         primaryExportTitle={primaryExportTitle}
+        onNotify={showNotice}
         locale={locale}
       />
 
