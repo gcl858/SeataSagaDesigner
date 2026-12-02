@@ -22,6 +22,7 @@ import {
   CornerDownRight,
   FolderOpen,
   Pin,
+  CircleDot,
 } from 'lucide-react';
 import {
   EdgeAnchorOverride,
@@ -94,6 +95,11 @@ interface SagaCanvasProps {
   onTogglePinRelation?: (anchor: RelationHighlightAnchor | null) => void;
   onJumpToRelationNode?: (nodeId: string) => void;
   onClearRelationFocus?: () => void;
+  isSimulationMode?: boolean;
+  simDimUnvisited?: boolean;
+  simBreakpoints?: ReadonlySet<string>;
+  simOverriddenNodeIds?: ReadonlySet<string>;
+  onToggleSimBreakpoint?: (nodeId: string) => void;
 }
 
 export default function SagaCanvas({
@@ -128,6 +134,11 @@ export default function SagaCanvas({
   onTogglePinRelation,
   onJumpToRelationNode,
   onClearRelationFocus,
+  isSimulationMode = false,
+  simDimUnvisited = true,
+  simBreakpoints,
+  simOverriddenNodeIds,
+  onToggleSimBreakpoint,
 }: SagaCanvasProps) {
   const t = UI_COPY[locale];
   const containerRef = useRef<HTMLDivElement>(null);
@@ -203,13 +214,15 @@ export default function SagaCanvas({
     return map;
   }, [validationIssues]);
 
-  // Simulation highlights up to activeSimStepIndex
+  // Machine-scoped simulation highlights up to activeSimStepIndex
   const simHighlights = useMemo(() => {
     if (!simulationResult) {
       return {
         visitedNodes: new Set<string>(),
         visitedEdges: new Set<string>(),
         compensatedNodes: new Set<string>(),
+        failedNodes: new Set<string>(),
+        stepNumberByNode: new Map<string, number>(),
         activeNodeId: null as string | null,
       };
     }
@@ -218,18 +231,39 @@ export default function SagaCanvas({
         ? Math.min(activeSimStepIndex, simulationResult.steps.length - 1)
         : simulationResult.steps.length - 1;
     const sliced = simulationResult.steps.slice(0, maxIdx + 1);
+    const currentMachine = graph.meta.name;
     const visitedNodes = new Set<string>();
     const visitedEdges = new Set<string>();
     const compensatedNodes = new Set<string>();
+    const failedNodes = new Set<string>();
+    const stepNumberByNode = new Map<string, number>();
+
     sliced.forEach((step) => {
-      visitedNodes.add(step.nodeId);
-      if (step.edgeId) visitedEdges.add(step.edgeId);
-      if (step.status === 'COMPENSATED') compensatedNodes.add(step.nodeId);
+      if (step.machineName !== currentMachine) return;
+      const nid = step.targetNodeId || step.nodeId;
+      const eid = step.targetEdgeId || step.edgeId;
+      visitedNodes.add(nid);
+      if (eid) visitedEdges.add(eid);
+      if (step.status === 'COMPENSATED') compensatedNodes.add(nid);
+      if (step.status === 'FA') failedNodes.add(nid);
+      stepNumberByNode.set(nid, step.stepNumber);
     });
+
+    const latest = sliced.length > 0 ? sliced[sliced.length - 1] : null;
     const activeNodeId =
-      sliced.length > 0 ? sliced[sliced.length - 1].nodeId : null;
-    return { visitedNodes, visitedEdges, compensatedNodes, activeNodeId };
-  }, [simulationResult, activeSimStepIndex]);
+      latest && latest.machineName === currentMachine
+        ? latest.targetNodeId || latest.nodeId
+        : null;
+
+    return {
+      visitedNodes,
+      visitedEdges,
+      compensatedNodes,
+      failedNodes,
+      stepNumberByNode,
+      activeNodeId,
+    };
+  }, [simulationResult, activeSimStepIndex, graph.meta.name]);
 
   const hasActiveSimulation = simulationResult !== null;
 
@@ -969,6 +1003,12 @@ export default function SagaCanvas({
               focusId === edge.id &&
               focusNonce > 0;
 
+            const isSimDimmedEdge =
+              hasActiveSimulation &&
+              simDimUnvisited &&
+              !isSimVisited &&
+              !isSelected;
+
             return (
               <g
                 key={edge.id}
@@ -978,7 +1018,7 @@ export default function SagaCanvas({
                   edgeRel?.direction ?? (isRelDimmed ? 'dimmed' : 'none')
                 }
                 style={{
-                  opacity: isRelDimmed ? 0.16 : 1,
+                  opacity: isRelDimmed ? 0.16 : isSimDimmedEdge ? 0.2 : 1,
                 }}
                 className="pointer-events-auto transition-opacity duration-200 ease-[cubic-bezier(0.16,1,0.3,1)]"
               >
@@ -1074,6 +1114,17 @@ export default function SagaCanvas({
           const isSimActive = simHighlights.activeNodeId === node.id;
           const isSimVisited = simHighlights.visitedNodes.has(node.id);
           const isSimCompensated = simHighlights.compensatedNodes.has(node.id);
+          const isSimFailed = simHighlights.failedNodes.has(node.id);
+          const simStepNum = simHighlights.stepNumberByNode.get(node.id);
+          const hasSimBreakpoint = Boolean(simBreakpoints?.has(node.id));
+          const hasSimOverride = Boolean(simOverriddenNodeIds?.has(node.id));
+          const isSimDimmedNode =
+            hasActiveSimulation &&
+            simDimUnvisited &&
+            !isSimVisited &&
+            !isSelected &&
+            !hasSimBreakpoint &&
+            !hasSimOverride;
 
           const nodeRel = relationHighlight.nodeHighlights.get(node.id);
           const isRelDimmed = relationHighlight.active && !nodeRel;
@@ -1084,11 +1135,13 @@ export default function SagaCanvas({
 
           const simRingClass = isSimActive
             ? 'ring-3 ring-blue-500 ring-offset-2 dark:ring-offset-slate-950'
-            : isSimCompensated
-              ? 'ring-2 ring-indigo-500 ring-offset-1 dark:ring-offset-slate-950'
-              : isSimVisited
-                ? 'ring-2 ring-emerald-500 ring-offset-1 dark:ring-offset-slate-950'
-                : '';
+            : isSimFailed
+              ? 'ring-2 ring-red-500 ring-offset-1 dark:ring-offset-slate-950'
+              : isSimCompensated
+                ? 'ring-2 ring-indigo-500 ring-offset-1 dark:ring-offset-slate-950'
+                : isSimVisited
+                  ? 'ring-2 ring-emerald-500 ring-offset-1 dark:ring-offset-slate-950'
+                  : '';
 
           const relationRingClass = !hasActiveSimulation && nodeRel
             ? nodeRel.role === 'focus'
@@ -1132,9 +1185,11 @@ export default function SagaCanvas({
               className={`absolute group transition-[opacity,filter] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] ${
                 isRelDimmed
                   ? 'opacity-25 saturate-50 hover:opacity-70'
-                  : nodeRel
-                    ? 'z-[5]'
-                    : ''
+                  : isSimDimmedNode
+                    ? 'opacity-35 saturate-50 hover:opacity-85'
+                    : nodeRel || isSimActive
+                      ? 'z-[5]'
+                      : ''
               }`}
               onMouseDown={(e) => handleNodeMouseDown(e, node)}
             >
@@ -1385,7 +1440,7 @@ export default function SagaCanvas({
               )}
 
               {/* Validation Error/Warning Marker */}
-              {severity && (
+              {severity && !isSimulationMode && (
                 <div
                   title={
                     severity === 'error'
@@ -1397,6 +1452,61 @@ export default function SagaCanvas({
                   }`}
                 >
                   !
+                </div>
+              )}
+
+              {/* Simulation Mode Overlays: Breakpoint Toggle, Step Order #, Mock Override Marker */}
+              {isSimulationMode && node.type !== 'StartState' && onToggleSimBreakpoint && (
+                <button
+                  type="button"
+                  onMouseDown={(ev) => ev.stopPropagation()}
+                  onClick={(ev) => {
+                    ev.stopPropagation();
+                    onToggleSimBreakpoint(node.id);
+                  }}
+                  title={
+                    hasSimBreakpoint
+                      ? locale === 'zh-TW'
+                        ? '移除斷點'
+                        : 'Remove breakpoint'
+                      : locale === 'zh-TW'
+                        ? '設定斷點'
+                        : 'Set breakpoint'
+                  }
+                  aria-label={`Toggle breakpoint on ${node.name}`}
+                  className={`absolute -top-2.5 -left-2.5 z-20 w-5 h-5 rounded-full flex items-center justify-center border shadow-xs transition-opacity cursor-pointer ${
+                    hasSimBreakpoint
+                      ? 'opacity-100 bg-red-600 border-white dark:border-slate-900 text-white'
+                      : 'opacity-0 group-hover:opacity-100 bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-600 text-slate-400 hover:text-red-600'
+                  }`}
+                >
+                  <CircleDot className="w-3 h-3" />
+                </button>
+              )}
+
+              {isSimulationMode && simStepNum !== undefined && (
+                <div
+                  data-testid={`sim-step-badge-${node.id}`}
+                  className={`absolute -top-2.5 -right-2 z-20 px-1.5 h-4 rounded-md text-[10px] font-mono font-semibold tabular-nums flex items-center justify-center shadow-xs pointer-events-none ${
+                    isSimActive
+                      ? 'bg-blue-600 text-white'
+                      : isSimFailed
+                        ? 'bg-red-600 text-white'
+                        : isSimCompensated
+                          ? 'bg-indigo-600 text-white'
+                          : 'bg-emerald-600 text-white'
+                  }`}
+                >
+                  #{simStepNum}
+                </div>
+              )}
+
+              {isSimulationMode && hasSimOverride && !isCircle && !isDiamond && (
+                <div
+                  title={locale === 'zh-TW' ? '此節點已套用 Mock 覆寫' : 'Mock override active'}
+                  className="absolute -bottom-2 right-2 z-20 px-1.5 py-0.5 rounded bg-amber-600 text-white text-[9px] font-mono font-semibold leading-none shadow-xs pointer-events-none"
+                >
+                  MOCK
                 </div>
               )}
 
@@ -1443,6 +1553,13 @@ export default function SagaCanvas({
                           ? 'text-violet-800 dark:text-violet-200 border-violet-400/90 dark:border-violet-500/80'
                           : 'text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700';
 
+            const isSimVisitedLabel = simHighlights.visitedEdges.has(edge.id);
+            const isSimDimmedLabel =
+              hasActiveSimulation &&
+              simDimUnvisited &&
+              !isSimVisitedLabel &&
+              !isSelected;
+
             return (
               <button
                 key={`lbl_${edge.id}`}
@@ -1460,7 +1577,9 @@ export default function SagaCanvas({
                   onSelectEdge(edge.id);
                 }}
                 className={`pointer-events-auto absolute px-2 py-0.5 rounded bg-white/95 dark:bg-slate-900/95 border text-[10.5px] font-mono font-medium whitespace-nowrap shadow-2xs cursor-pointer hover:border-blue-500 transition-[colors,opacity] duration-200 ${colorCls} ${
-                  isRelDimmed ? 'opacity-20 hover:opacity-80' : 'z-[2]'
+                  isRelDimmed || isSimDimmedLabel
+                    ? 'opacity-20 hover:opacity-80'
+                    : 'z-[2]'
                 }`}
               >
                 {labelText.length > 34 ? `${labelText.slice(0, 33)}…` : labelText}

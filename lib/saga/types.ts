@@ -204,37 +204,179 @@ export interface ValidationIssue {
   edgeId?: string;
 }
 
-export type MockOutcome = 'SU' | 'FA' | 'EXCEPTION';
+export type MockOutcome = 'SU' | 'FA' | 'UN' | 'EXCEPTION';
 
 export interface NodeSimulationOverride {
   outcome: MockOutcome;
+  presetId?: string;
+  mockResult?: unknown;
   exceptionClass?: string;
+  exceptionMessage?: string;
   outputPatch?: Record<string, unknown>;
+}
+
+export interface ChoiceClauseEvaluation {
+  expression: string;
+  result: boolean;
+  resolvedOperands: Array<{ token: string; value: unknown }>;
+}
+
+export interface ChoiceBranchEvaluation {
+  edgeId: string;
+  target: string;
+  expression?: string;
+  isDefault?: boolean;
+  matched: boolean;
+  clauses: ChoiceClauseEvaluation[];
+}
+
+export interface StatusRuleEvaluation {
+  expression: string;
+  targetStatus: 'SU' | 'FA' | 'UN';
+  matched: boolean;
+}
+
+export interface ContextDiffEntry {
+  key: string;
+  kind: 'added' | 'changed' | 'removed';
+  before?: unknown;
+  after?: unknown;
+}
+
+export interface CompensationStackEntrySnapshot {
+  id: string;
+  machineName: string;
+  sourceNodeId: string;
+  sourceNodeName: string;
+  compNodeId: string;
+  compNodeName: string;
+  state: 'registered' | 'unwinding' | 'compensated' | 'failed';
+}
+
+export interface SimulationCallFrame {
+  machineName: string;
+  viaNodeId?: string;
+  viaNodeName?: string;
 }
 
 export interface SimulationStep {
   stepNumber: number;
+  /** Root-relative nodeId (preserved for backward compatibility). */
   nodeId: string;
+  /** True owning state machine name for this step. */
+  machineName: string;
+  /** True node ID inside `machineName`. */
+  targetNodeId: string;
   nodeName: string;
   nodeType: SeataStateType;
   phase: 'forward' | 'compensation' | 'terminal';
   status: 'SU' | 'FA' | 'UN' | 'COMPENSATED' | 'SKIPPED';
   detail: string;
   detailEn: string;
+  /** Root-relative edgeId (preserved for backward compatibility). */
   edgeId?: string;
+  /** True edge ID inside `machineName`. */
+  targetEdgeId?: string;
   subMachineName?: string;
   depth?: number;
+  callStack: SimulationCallFrame[];
   contextSnapshot: Record<string, unknown>;
+  contextBefore?: Record<string, unknown>;
+  contextDiff?: ContextDiffEntry[];
+  resolvedInput?: unknown;
+  rawResult?: unknown;
+  matchedStatusRule?: { expression: string; status: 'SU' | 'FA' | 'UN' };
+  statusRuleEvaluations?: StatusRuleEvaluation[];
+  choiceEvaluations?: ChoiceBranchEvaluation[];
+  compensationStackSnapshot?: CompensationStackEntrySnapshot[];
+  hitBreakpoint?: boolean;
+  usedOverrideKey?: string;
+}
+
+export interface MachineVisitSummary {
+  nodeIds: string[];
+  edgeIds: string[];
+  compensatedNodeIds: string[];
+  failedNodeIds: string[];
+  stepNumbersByNode: Record<string, number[]>;
 }
 
 export interface SimulationResult {
+  rootMachineName: string;
   finalStatus: 'SU' | 'FA' | 'COMPENSATED' | 'UN';
   steps: SimulationStep[];
   finalContext: Record<string, unknown>;
   compensatedStates: string[];
+  allCompensatedStates: Array<{ machineName: string; stateName: string; succeeded: boolean }>;
   visitedNodeIds: string[];
   visitedEdgeIds: string[];
+  visitedByMachine: Record<string, MachineVisitSummary>;
+  breakpointsHit: number[];
   error?: string;
+}
+
+export interface SimulationAssertion {
+  id: string;
+  kind: 'finalStatus' | 'contextPath' | 'visitedNode' | 'compensatedState';
+  label?: string;
+  labelEn?: string;
+  /** Dot-path into finalContext (e.g. "workflowdata._finalHttpCode") or machineName::nodeId for visitedNode. */
+  path?: string;
+  expected: unknown;
+}
+
+export interface SimulationScenario {
+  id: string;
+  name: string;
+  nameEn?: string;
+  description: string;
+  descriptionEn?: string;
+  rootMachineName: string;
+  initialContext: Record<string, unknown>;
+  scopedOverrides: Record<string, NodeSimulationOverride>;
+  assertions: SimulationAssertion[];
+  builtIn?: boolean;
+}
+
+export interface AssertionEvaluation {
+  assertion: SimulationAssertion;
+  passed: boolean;
+  actual: unknown;
+  message: string;
+  messageEn: string;
+}
+
+export interface ScenarioRunReport {
+  scenario: SimulationScenario;
+  result: SimulationResult;
+  assertions: AssertionEvaluation[];
+  passed: boolean;
+  durationMs: number;
+}
+
+export interface MachineCoverageSummary {
+  totalNodes: number;
+  coveredNodes: number;
+  totalBranches: number;
+  coveredBranches: number;
+  uncoveredNodeIds: string[];
+}
+
+export interface CoverageSummary {
+  totalNodes: number;
+  coveredNodes: number;
+  totalBranches: number;
+  coveredBranches: number;
+  byMachine: Record<string, MachineCoverageSummary>;
+}
+
+export interface ScenarioMatrixReport {
+  rootMachineName: string;
+  executedAt: string;
+  runs: ScenarioRunReport[];
+  passedCount: number;
+  failedCount: number;
+  coverage: CoverageSummary;
 }
 
 export const NODE_DIMENSIONS: Record<SeataStateType, { width: number; height: number }> = {

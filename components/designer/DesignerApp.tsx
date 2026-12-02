@@ -6,7 +6,6 @@ import { AlertTriangle, ChevronLeft, ChevronRight, Layers, X } from 'lucide-reac
 import {
   EdgeAnchorOverride,
   FileStorageMode,
-  MockOutcome,
   NODE_DIMENSIONS,
   NodeSimulationOverride,
   SagaEdge,
@@ -15,7 +14,11 @@ import {
   SagaNode,
   SeataEdgeType,
   SeataStateType,
+  ScenarioMatrixReport,
+  SimulationAssertion,
   SimulationResult,
+  SimulationScenario,
+  SimulationStep,
 } from '@/lib/saga/types';
 import { BUILTIN_SUB_MACHINES_JSON, SAGA_TEMPLATES } from '@/lib/saga/templates';
 import {
@@ -64,7 +67,14 @@ import {
   ImportedSourceFile,
   parseSeataImportBundle,
 } from '@/lib/saga/batchImport';
-import { runSagaSimulation } from '@/lib/saga/simulator';
+import { makeScopedNodeKey, runSagaSimulation } from '@/lib/saga/simulator';
+import {
+  buildDefaultScenariosForWorkspace,
+  exportMatrixReportMarkdown,
+  exportSingleSimulationMarkdown,
+  inferInitialContextFromWorkspace,
+  runScenarioMatrix,
+} from '@/lib/saga/simulationScenarios';
 import { Locale, UI_COPY } from '@/lib/saga/i18n';
 import {
   parseDesignerLaunchParams,
@@ -102,7 +112,11 @@ import JsonEditorPanel, {
   SelectionSyncOrigin,
   SourceFormat,
 } from './JsonEditorPanel';
-import SimulationPanel from './SimulationPanel';
+import SimulationPanel, {
+  SimPanelTab,
+  SimPlaySpeed,
+} from './SimulationPanel';
+import SimulationDebugDock from './SimulationDebugDock';
 import ValidationDrawer from './ValidationDrawer';
 import AiLayoutModal from './AiLayoutModal';
 import {
@@ -114,6 +128,14 @@ const DEFAULT_SPLIT_PANEL_WIDTH = 480;
 const MIN_SPLIT_PANEL_WIDTH = 340;
 const MAX_SPLIT_PANEL_WIDTH = 780;
 const SPLIT_WIDTH_STORAGE_KEY = 'seata_saga_split_panel_width';
+const DEFAULT_SIM_PANEL_WIDTH = 432;
+const MIN_SIM_PANEL_WIDTH = 360;
+const MAX_SIM_PANEL_WIDTH = 680;
+const SIM_WIDTH_STORAGE_KEY = 'seata_saga_sim_panel_width';
+const DEFAULT_SIM_DOCK_HEIGHT = 240;
+const MIN_SIM_DOCK_HEIGHT = 150;
+const MAX_SIM_DOCK_HEIGHT = 420;
+const SIM_CUSTOM_SCENARIOS_KEY = 'seata_saga_custom_scenarios_v1';
 const DIAGRAM_HEADER_LEGEND_STORAGE_KEY = 'seata_saga_export_header_legend';
 const RELATION_HIGHLIGHT_ENABLED_STORAGE_KEY = 'seata_saga_relation_highlight_enabled';
 const RELATION_HIGHLIGHT_SCOPE_STORAGE_KEY = 'seata_saga_relation_highlight_scope';
@@ -126,6 +148,26 @@ function clampSplitPanelWidth(width: number): number {
       : MAX_SPLIT_PANEL_WIDTH;
   return Math.round(
     Math.min(Math.min(MAX_SPLIT_PANEL_WIDTH, viewportCap), Math.max(MIN_SPLIT_PANEL_WIDTH, width))
+  );
+}
+
+function clampSimPanelWidth(width: number): number {
+  const viewportCap =
+    typeof window !== 'undefined'
+      ? Math.max(MIN_SIM_PANEL_WIDTH, Math.floor(window.innerWidth * 0.55))
+      : MAX_SIM_PANEL_WIDTH;
+  return Math.round(
+    Math.min(Math.min(MAX_SIM_PANEL_WIDTH, viewportCap), Math.max(MIN_SIM_PANEL_WIDTH, width))
+  );
+}
+
+function clampSimDockHeight(height: number): number {
+  const viewportCap =
+    typeof window !== 'undefined'
+      ? Math.max(MIN_SIM_DOCK_HEIGHT, Math.floor(window.innerHeight * 0.52))
+      : MAX_SIM_DOCK_HEIGHT;
+  return Math.round(
+    Math.min(Math.min(MAX_SIM_DOCK_HEIGHT, viewportCap), Math.max(MIN_SIM_DOCK_HEIGHT, height))
   );
 }
 
@@ -335,7 +377,7 @@ export default function DesignerApp() {
     cursorSyncEnabled: true,
   });
 
-  // Simulation state
+  // Simulation state (persisted across parent/child navigation and split-view inspection)
   const [simInputText, setSimInputText] = useState<string>(() =>
     JSON.stringify(initialTemplate.defaultInputContext, null, 2)
   );
@@ -343,8 +385,28 @@ export default function DesignerApp() {
   const [simOverrides, setSimOverrides] = useState<
     Record<string, NodeSimulationOverride>
   >({});
+  const [simBreakpoints, setSimBreakpoints] = useState<string[]>([]);
   const [simResult, setSimResult] = useState<SimulationResult | null>(null);
   const [activeSimStepIdx, setActiveSimStepIdx] = useState<number | null>(null);
+  const [simTab, setSimTab] = useState<SimPanelTab>('scenarios');
+  const [simAutoFollow, setSimAutoFollow] = useState<boolean>(true);
+  const [simDimUnvisited, setSimDimUnvisited] = useState<boolean>(true);
+  const [simIsPlaying, setSimIsPlaying] = useState<boolean>(false);
+  const [simPlaySpeed, setSimPlaySpeed] = useState<SimPlaySpeed>(1);
+  const [simPausedAtBreakpoint, setSimPausedAtBreakpoint] = useState<boolean>(false);
+  const [simStale, setSimStale] = useState<boolean>(false);
+  const [simFocusedMockKey, setSimFocusedMockKey] = useState<string | null>(null);
+  const [simPanelWidth, setSimPanelWidth] = useState<number>(DEFAULT_SIM_PANEL_WIDTH);
+  const [isResizingSimPanel, setIsResizingSimPanel] = useState<boolean>(false);
+  const [simDockOpen, setSimDockOpen] = useState<boolean>(true);
+  const [simDockHeight, setSimDockHeight] = useState<number>(DEFAULT_SIM_DOCK_HEIGHT);
+  const [simCustomScenariosByRoot, setSimCustomScenariosByRoot] = useState<
+    Record<string, SimulationScenario[]>
+  >({});
+  const [activeScenarioId, setActiveScenarioId] = useState<string | null>(null);
+  const [simMatrixReport, setSimMatrixReport] = useState<ScenarioMatrixReport | null>(
+    null
+  );
 
   // Restore saved Split View width, Relation Spotlight, shared Locale/Theme, and /docs launch params after hydration
   useEffect(() => {
@@ -357,6 +419,25 @@ export default function DesignerApp() {
           const parsed = Number(saved);
           if (Number.isFinite(parsed) && parsed >= MIN_SPLIT_PANEL_WIDTH) {
             setSplitPanelWidth(clampSplitPanelWidth(parsed));
+          }
+        }
+        const savedSimWidth = window.localStorage.getItem(SIM_WIDTH_STORAGE_KEY);
+        if (savedSimWidth) {
+          const parsed = Number(savedSimWidth);
+          if (Number.isFinite(parsed) && parsed >= MIN_SIM_PANEL_WIDTH) {
+            setSimPanelWidth(clampSimPanelWidth(parsed));
+          }
+        }
+        const savedCustomScenarios = window.localStorage.getItem(
+          SIM_CUSTOM_SCENARIOS_KEY
+        );
+        if (savedCustomScenarios) {
+          const parsedScenarios = JSON.parse(savedCustomScenarios) as Record<
+            string,
+            SimulationScenario[]
+          >;
+          if (parsedScenarios && typeof parsedScenarios === 'object') {
+            setSimCustomScenariosByRoot(parsedScenarios);
           }
         }
         const savedRelEnabled = window.localStorage.getItem(
@@ -646,22 +727,19 @@ export default function DesignerApp() {
   const commitGraph = useCallback(
     (updater: (prev: SagaGraph) => SagaGraph) => {
       setWorkspace((prev) => commitActiveGraph(prev, updater));
-      setSimResult(null);
-      setActiveSimStepIdx(null);
+      setSimStale(true);
     },
     []
   );
 
   const handleUndo = useCallback(() => {
     setWorkspace((prev) => undoActiveMachine(prev));
-    setSimResult(null);
-    setActiveSimStepIdx(null);
+    setSimStale(true);
   }, []);
 
   const handleRedo = useCallback(() => {
     setWorkspace((prev) => redoActiveMachine(prev));
-    setSimResult(null);
-    setActiveSimStepIdx(null);
+    setSimStale(true);
   }, []);
 
   const handleOpenSubStateMachine = useCallback(
@@ -682,8 +760,10 @@ export default function DesignerApp() {
       setSelectedNodeId(null);
       setSelectedEdgeId(null);
       setPinnedRelationAnchor(null);
-      setSimResult(null);
-      setActiveSimStepIdx(null);
+      if (activeView !== 'simulate') {
+        setSimResult(null);
+        setActiveSimStepIdx(null);
+      }
       setMode('select');
 
       if (result.created && hostBridgeRef.current?.isEmbedded) {
@@ -737,7 +817,7 @@ export default function DesignerApp() {
             : `Opened sub-state machine "${result.targetName}"`
       );
     },
-    [workspace, locale, showNotice, sourceFormat, fileMode]
+    [workspace, activeView, locale, showNotice, sourceFormat, fileMode]
   );
 
   const handleNavigateToStackIndex = useCallback(
@@ -754,11 +834,13 @@ export default function DesignerApp() {
       if (restoredNodeId) {
         setSelectionNonce((n) => n + 1);
       }
-      setSimResult(null);
-      setActiveSimStepIdx(null);
+      if (activeView !== 'simulate') {
+        setSimResult(null);
+        setActiveSimStepIdx(null);
+      }
       setMode('select');
     },
-    [workspace]
+    [workspace, activeView]
   );
 
   const handleReturnToParent = useCallback(() => {
@@ -977,8 +1059,14 @@ export default function DesignerApp() {
     setPinnedRelationAnchor(null);
     setSimInputText(JSON.stringify(tpl.defaultInputContext, null, 2));
     setSimOverrides({});
+    setSimBreakpoints([]);
     setSimResult(null);
     setActiveSimStepIdx(null);
+    setSimMatrixReport(null);
+    setActiveScenarioId(null);
+    setSimIsPlaying(false);
+    setSimPausedAtBreakpoint(false);
+    setSimStale(false);
     setImportedBundleSummary(null);
   };
 
@@ -1506,14 +1594,31 @@ export default function DesignerApp() {
         return;
       }
 
-      setWorkspace((prev) => applyImportedBundleToWorkspace(prev, bundle));
+      const nextWorkspace = applyImportedBundleToWorkspace(workspace, bundle);
+      setWorkspace(nextWorkspace);
+      const importedRootGraph = nextWorkspace.registry[bundle.rootMachineName];
+      if (importedRootGraph) {
+        const inferredCtx = inferInitialContextFromWorkspace(
+          importedRootGraph,
+          nextWorkspace.registry
+        );
+        setSimInputText(JSON.stringify(inferredCtx, null, 2));
+        setSimInputError(null);
+      }
       setSelectedNodeId(null);
       setSelectedEdgeId(null);
       setSelectedTemplateId('custom');
       setSourceFormat(bundle.primaryFormat);
       setLayoutFitNonce((n) => n + 1);
+      setSimOverrides({});
+      setSimBreakpoints([]);
       setSimResult(null);
       setActiveSimStepIdx(null);
+      setSimMatrixReport(null);
+      setActiveScenarioId(null);
+      setSimIsPlaying(false);
+      setSimPausedAtBreakpoint(false);
+      setSimStale(false);
 
       if (
         bundle.machines.length >= 2 ||
@@ -1886,8 +1991,141 @@ export default function DesignerApp() {
     }
   }, [buildCurrentExportSvg, locale, showNotice]);
 
+  // Simulation root & derived structures
+  const simRootMachineName =
+    workspace.navStack[0]?.machineName ?? activeMachineName;
+  const simRootGraph = workspace.registry[simRootMachineName] ?? graph;
+  const simReachableMachineNames = useMemo(
+    () => collectReachableMachineNames(workspace.registry, simRootMachineName),
+    [workspace.registry, simRootMachineName]
+  );
+
+  const simBreakpointSet = useMemo(
+    () => new Set(simBreakpoints),
+    [simBreakpoints]
+  );
+
+  const activeMachineBreakpoints = useMemo(() => {
+    const prefix = `${activeMachineName}::`;
+    const local = new Set<string>();
+    for (const bp of simBreakpoints) {
+      if (bp.startsWith(prefix)) {
+        local.add(bp.slice(prefix.length));
+      }
+    }
+    return local;
+  }, [simBreakpoints, activeMachineName]);
+
+  const activeMachineOverriddenNodes = useMemo(() => {
+    const prefix = `${activeMachineName}::`;
+    const local = new Set<string>();
+    for (const [key, ov] of Object.entries(simOverrides)) {
+      if (
+        ov.outcome === 'SU' &&
+        ov.mockResult === undefined &&
+        (!ov.presetId || ov.presetId.startsWith('default'))
+      ) {
+        continue;
+      }
+      if (key.startsWith(prefix)) {
+        local.add(key.slice(prefix.length));
+      } else if (activeMachineName === simRootMachineName && !key.includes('::')) {
+        local.add(key);
+      }
+    }
+    return local;
+  }, [simOverrides, activeMachineName, simRootMachineName]);
+
+  const simScenarios = useMemo(() => {
+    const builtIns = buildDefaultScenariosForWorkspace(
+      simRootGraph,
+      workspace.registry
+    );
+    const custom = simCustomScenariosByRoot[simRootMachineName] ?? [];
+    return [...builtIns, ...custom];
+  }, [simRootGraph, workspace.registry, simCustomScenariosByRoot, simRootMachineName]);
+
+  // Helper: sync canvas navStack & focus to a specific simulation step
+  const syncCanvasToStep = useCallback(
+    (step: SimulationStep, forceCenter = false) => {
+      if (
+        step.machineName &&
+        step.machineName !== activeMachineName &&
+        workspace.registry[step.machineName]
+      ) {
+        const validFrames = step.callStack.filter(
+          (f) => Boolean(workspace.registry[f.machineName])
+        );
+        const nextStack =
+          validFrames.length > 0 &&
+          validFrames[validFrames.length - 1].machineName === step.machineName
+            ? validFrames
+            : [{ machineName: step.machineName }];
+        setWorkspace((prev) => ({
+          ...prev,
+          navStack: nextStack,
+        }));
+      }
+      if (step.targetNodeId) {
+        setCanvasFocusRequest((prev) => ({
+          kind: 'node',
+          id: step.targetNodeId,
+          forceCenter,
+          nonce: (prev?.nonce ?? 0) + 1,
+        }));
+      }
+    },
+    [activeMachineName, workspace.registry]
+  );
+
+  // Auto-follow parent/child canvas whenever activeSimStepIdx advances in Simulate view
+  useEffect(() => {
+    if (
+      activeView !== 'simulate' ||
+      !simAutoFollow ||
+      !simResult ||
+      activeSimStepIdx === null
+    ) {
+      return;
+    }
+    const step = simResult.steps[activeSimStepIdx];
+    if (!step) return;
+    const rafId = window.requestAnimationFrame(() => {
+      syncCanvasToStep(step, false);
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [activeView, simAutoFollow, simResult, activeSimStepIdx, syncCanvasToStep]);
+
+  // Auto-play timer with breakpoint interception
+  useEffect(() => {
+    if (activeView !== 'simulate' || !simIsPlaying || !simResult) return;
+    const delayMs = Math.round(850 / simPlaySpeed);
+    const timer = window.setInterval(() => {
+      setActiveSimStepIdx((prev) => {
+        const curr = prev ?? -1;
+        const nextIdx = curr + 1;
+        if (nextIdx >= simResult.steps.length) {
+          setSimIsPlaying(false);
+          return simResult.steps.length - 1;
+        }
+        const nextStep = simResult.steps[nextIdx];
+        if (nextStep?.hitBreakpoint) {
+          setSimIsPlaying(false);
+          setSimPausedAtBreakpoint(true);
+          showNotice(
+            locale === 'zh-TW'
+              ? `已於斷點暫停：${nextStep.machineName} · ${nextStep.nodeName}`
+              : `Paused at breakpoint: ${nextStep.machineName} · ${nextStep.nodeName}`
+          );
+        }
+        return nextIdx;
+      });
+    }, delayMs);
+    return () => window.clearInterval(timer);
+  }, [activeView, simIsPlaying, simResult, simPlaySpeed, locale, showNotice]);
+
   // Simulation runners
-  const parseSimContext = (): Record<string, unknown> | null => {
+  const parseSimContext = useCallback((): Record<string, unknown> | null => {
     try {
       const parsed = JSON.parse(simInputText || '{}');
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
@@ -1900,50 +2138,488 @@ export default function DesignerApp() {
       setSimInputError(err instanceof Error ? err.message : 'Invalid JSON');
       return null;
     }
-  };
+  }, [simInputText]);
 
-  const handleRunSimulation = () => {
-    const ctx = parseSimContext();
-    if (!ctx) return;
-    const res = runSagaSimulation(graph, ctx, simOverrides, {
-      subMachineGraphs: workspace.registry,
-    });
-    setSimResult(res);
-    setActiveSimStepIdx(res.steps.length - 1);
-  };
-
-  const handleStepSimulation = () => {
-    if (!simResult) {
-      const ctx = parseSimContext();
-      if (!ctx) return;
-      const res = runSagaSimulation(graph, ctx, simOverrides, {
+  const executeSimulationFresh = useCallback(
+    (
+      ctx: Record<string, unknown>,
+      overrideMap: Record<string, NodeSimulationOverride>,
+      options?: { startAtStepZero?: boolean; switchToTrace?: boolean }
+    ) => {
+      const res = runSagaSimulation(simRootGraph, ctx, overrideMap, {
         subMachineGraphs: workspace.registry,
+        breakpoints: simBreakpointSet,
       });
       setSimResult(res);
-      setActiveSimStepIdx(0);
+      setSimStale(false);
+      setSimIsPlaying(false);
+      setSimDockOpen(true);
+
+      if (options?.startAtStepZero) {
+        setActiveSimStepIdx(0);
+        setSimPausedAtBreakpoint(Boolean(res.steps[0]?.hitBreakpoint));
+      } else if (res.breakpointsHit.length > 0) {
+        const firstBp = res.breakpointsHit[0];
+        setActiveSimStepIdx(firstBp);
+        setSimPausedAtBreakpoint(true);
+        const bpStep = res.steps[firstBp];
+        if (bpStep) {
+          showNotice(
+            locale === 'zh-TW'
+              ? `已於斷點暫停（步驟 #${bpStep.stepNumber}：${bpStep.nodeName}）`
+              : `Paused at breakpoint (Step #${bpStep.stepNumber}: ${bpStep.nodeName})`
+          );
+        }
+      } else {
+        setActiveSimStepIdx(Math.max(0, res.steps.length - 1));
+        setSimPausedAtBreakpoint(false);
+      }
+
+      if (options?.switchToTrace) {
+        setSimTab('trace');
+      }
+      return res;
+    },
+    [simRootGraph, workspace.registry, simBreakpointSet, locale, showNotice]
+  );
+
+  const handleRunOrContinueSimulation = useCallback(() => {
+    if (
+      simPausedAtBreakpoint &&
+      simResult &&
+      !simStale &&
+      activeSimStepIdx !== null
+    ) {
+      const nextBp = simResult.breakpointsHit.find((idx) => idx > activeSimStepIdx);
+      if (nextBp !== undefined) {
+        setActiveSimStepIdx(nextBp);
+        setSimPausedAtBreakpoint(true);
+        const bpStep = simResult.steps[nextBp];
+        if (bpStep) {
+          showNotice(
+            locale === 'zh-TW'
+              ? `已於下一個斷點暫停（#${bpStep.stepNumber}：${bpStep.nodeName}）`
+              : `Paused at next breakpoint (#${bpStep.stepNumber}: ${bpStep.nodeName})`
+          );
+        }
+      } else {
+        setActiveSimStepIdx(simResult.steps.length - 1);
+        setSimPausedAtBreakpoint(false);
+      }
+      return;
+    }
+
+    const ctx = parseSimContext();
+    if (!ctx) return;
+    executeSimulationFresh(ctx, simOverrides, { switchToTrace: true });
+  }, [
+    simPausedAtBreakpoint,
+    simResult,
+    simStale,
+    activeSimStepIdx,
+    parseSimContext,
+    executeSimulationFresh,
+    simOverrides,
+    locale,
+    showNotice,
+  ]);
+
+  const handleStepNextSimulation = useCallback(() => {
+    setSimIsPlaying(false);
+    if (!simResult || simStale) {
+      const ctx = parseSimContext();
+      if (!ctx) return;
+      executeSimulationFresh(ctx, simOverrides, {
+        startAtStepZero: true,
+        switchToTrace: true,
+      });
       return;
     }
     setActiveSimStepIdx((prev) => {
       const curr = prev ?? -1;
-      return Math.min(simResult.steps.length - 1, curr + 1);
+      const nextIdx = Math.min(simResult.steps.length - 1, curr + 1);
+      setSimPausedAtBreakpoint(Boolean(simResult.steps[nextIdx]?.hitBreakpoint));
+      return nextIdx;
     });
-  };
+  }, [simResult, simStale, parseSimContext, executeSimulationFresh, simOverrides]);
 
-  const handleResetSimulation = () => {
+  const handleStepPrevSimulation = useCallback(() => {
+    setSimIsPlaying(false);
+    setSimPausedAtBreakpoint(false);
+    setActiveSimStepIdx((prev) => {
+      if (prev === null) return 0;
+      return Math.max(0, prev - 1);
+    });
+  }, []);
+
+  const handleTogglePlaySimulation = useCallback(() => {
+    if (simIsPlaying) {
+      setSimIsPlaying(false);
+      return;
+    }
+    if (!simResult || simStale) {
+      const ctx = parseSimContext();
+      if (!ctx) return;
+      executeSimulationFresh(ctx, simOverrides, {
+        startAtStepZero: true,
+        switchToTrace: true,
+      });
+      setSimIsPlaying(true);
+      return;
+    }
+    if (activeSimStepIdx !== null && activeSimStepIdx >= simResult.steps.length - 1) {
+      setActiveSimStepIdx(0);
+    }
+    setSimPausedAtBreakpoint(false);
+    setSimIsPlaying(true);
+  }, [
+    simIsPlaying,
+    simResult,
+    simStale,
+    activeSimStepIdx,
+    parseSimContext,
+    executeSimulationFresh,
+    simOverrides,
+  ]);
+
+  const handleResetSimulation = useCallback(() => {
+    setSimIsPlaying(false);
+    setSimPausedAtBreakpoint(false);
     setSimResult(null);
     setActiveSimStepIdx(null);
-  };
+    setSimStale(false);
+    if (workspace.navStack.length > 1) {
+      setWorkspace((prev) => ({
+        ...prev,
+        navStack: [prev.navStack[0]],
+      }));
+    }
+  }, [workspace.navStack.length]);
 
-  const handleChangeOverride = (nodeId: string, outcome: MockOutcome) => {
-    setSimOverrides((prev) => ({
-      ...prev,
-      [nodeId]: {
-        outcome,
-        exceptionClass:
-          outcome === 'EXCEPTION' ? 'java.lang.RuntimeException' : undefined,
-      },
-    }));
-  };
+  const handleChangeScopedOverride = useCallback(
+    (scopedKey: string, override: NodeSimulationOverride | null) => {
+      setSimOverrides((prev) => {
+        const next = { ...prev };
+        if (override === null) {
+          delete next[scopedKey];
+        } else {
+          next[scopedKey] = override;
+        }
+        return next;
+      });
+      setSimStale(true);
+    },
+    []
+  );
+
+  const handleClearAllOverrides = useCallback(() => {
+    setSimOverrides({});
+    setSimStale(true);
+  }, []);
+
+  const handleToggleBreakpoint = useCallback((scopedKey: string) => {
+    setSimBreakpoints((prev) =>
+      prev.includes(scopedKey)
+        ? prev.filter((k) => k !== scopedKey)
+        : [...prev, scopedKey]
+    );
+    setSimStale(true);
+  }, []);
+
+  const handleAutoInferContext = useCallback(() => {
+    const inferred = inferInitialContextFromWorkspace(
+      simRootGraph,
+      workspace.registry
+    );
+    setSimInputText(JSON.stringify(inferred, null, 2));
+    setSimInputError(null);
+    setSimStale(true);
+    showNotice(
+      locale === 'zh-TW'
+        ? `已從 ${simRootGraph.meta.name} 及子狀態機自動推導 ${Object.keys(inferred).length} 個初始參數。`
+        : `Auto-inferred ${Object.keys(inferred).length} context fields across workspace.`
+    );
+  }, [simRootGraph, workspace.registry, locale, showNotice]);
+
+  const handleApplyScenario = useCallback(
+    (scenario: SimulationScenario, runImmediately: boolean) => {
+      setActiveScenarioId(scenario.id);
+      const ctxText = JSON.stringify(scenario.initialContext, null, 2);
+      setSimInputText(ctxText);
+      setSimInputError(null);
+      setSimOverrides({ ...scenario.scopedOverrides });
+      if (runImmediately) {
+        executeSimulationFresh(
+          scenario.initialContext,
+          scenario.scopedOverrides,
+          { switchToTrace: false }
+        );
+      } else {
+        setSimStale(true);
+      }
+    },
+    [executeSimulationFresh]
+  );
+
+  const handleRunAllScenarios = useCallback(() => {
+    const report = runScenarioMatrix(
+      simRootGraph,
+      simScenarios,
+      workspace.registry
+    );
+    setSimMatrixReport(report);
+    const firstFailed = report.runs.find((r) => !r.passed);
+    const targetRun = firstFailed ?? report.runs[0];
+    if (targetRun) {
+      setActiveScenarioId(targetRun.scenario.id);
+      setSimInputText(JSON.stringify(targetRun.scenario.initialContext, null, 2));
+      setSimOverrides({ ...targetRun.scenario.scopedOverrides });
+      setSimResult(targetRun.result);
+      setActiveSimStepIdx(Math.max(0, targetRun.result.steps.length - 1));
+      setSimStale(false);
+      setSimDockOpen(true);
+    }
+    showNotice(
+      locale === 'zh-TW'
+        ? `情境矩陣完成：${report.passedCount}/${report.runs.length} 通過（節點覆蓋 ${report.coverage.coveredNodes}/${report.coverage.totalNodes}）`
+        : `Matrix complete: ${report.passedCount}/${report.runs.length} passed (${report.coverage.coveredNodes}/${report.coverage.totalNodes} nodes covered)`
+    );
+  }, [simRootGraph, simScenarios, workspace.registry, locale, showNotice]);
+
+  const handleSaveCustomScenario = useCallback(
+    (
+      name: string,
+      description: string,
+      assertions: SimulationAssertion[]
+    ) => {
+      const ctx = parseSimContext();
+      if (!ctx) return;
+      const created: SimulationScenario = {
+        id: `custom_${Date.now()}`,
+        name,
+        description:
+          description ||
+          (locale === 'zh-TW' ? '使用者自訂模擬情境' : 'User-defined simulation scenario'),
+        rootMachineName: simRootMachineName,
+        initialContext: ctx,
+        scopedOverrides: { ...simOverrides },
+        assertions,
+        builtIn: false,
+      };
+      setSimCustomScenariosByRoot((prev) => {
+        const next = {
+          ...prev,
+          [simRootMachineName]: [...(prev[simRootMachineName] ?? []), created],
+        };
+        try {
+          window.localStorage.setItem(
+            SIM_CUSTOM_SCENARIOS_KEY,
+            JSON.stringify(next)
+          );
+        } catch {
+          // ignore storage quota errors
+        }
+        return next;
+      });
+      setActiveScenarioId(created.id);
+      showNotice(
+        locale === 'zh-TW'
+          ? `已儲存自訂情境劇本「${name}」`
+          : `Saved custom scenario "${name}"`
+      );
+    },
+    [parseSimContext, locale, simRootMachineName, simOverrides, showNotice]
+  );
+
+  const handleDeleteCustomScenario = useCallback(
+    (scenarioId: string) => {
+      setSimCustomScenariosByRoot((prev) => {
+        const list = prev[simRootMachineName] ?? [];
+        const next = {
+          ...prev,
+          [simRootMachineName]: list.filter((s) => s.id !== scenarioId),
+        };
+        try {
+          window.localStorage.setItem(
+            SIM_CUSTOM_SCENARIOS_KEY,
+            JSON.stringify(next)
+          );
+        } catch {
+          // ignore
+        }
+        return next;
+      });
+      if (activeScenarioId === scenarioId) setActiveScenarioId(null);
+    },
+    [simRootMachineName, activeScenarioId]
+  );
+
+  const handleLocateSimStepInSource = useCallback(
+    (step: SimulationStep) => {
+      setSimIsPlaying(false);
+      syncCanvasToStep(step, true);
+      setSelectionOrigin('canvas');
+      setSelectedNodeId(step.targetNodeId);
+      setSelectedEdgeId(null);
+      setActiveView('split');
+      setSelectionNonce((n) => n + 1);
+      showNotice(
+        locale === 'zh-TW'
+          ? `已定位至 ${step.machineName} → ${step.nodeName}（模擬軌跡已保留）`
+          : `Located ${step.machineName} -> ${step.nodeName} (simulation trace preserved)`
+      );
+    },
+    [syncCanvasToStep, locale, showNotice]
+  );
+
+  const handleExportSimReport = useCallback(
+    async (format: 'markdown' | 'json' | 'copy') => {
+      const ctx = parseSimContext() ?? {};
+      const activeScenario = simScenarios.find((s) => s.id === activeScenarioId);
+      const useMatrix = simTab === 'scenarios' && simMatrixReport !== null;
+
+      if (format === 'json') {
+        const payload = useMatrix
+          ? simMatrixReport
+          : {
+              exportedAt: new Date().toISOString(),
+              rootMachineName: simRootMachineName,
+              scenario: activeScenario?.name ?? null,
+              initialContext: ctx,
+              overrides: simOverrides,
+              result: simResult,
+            };
+        downloadBlob(
+          `${simRootMachineName}-simulation-report.json`,
+          JSON.stringify(payload, null, 2),
+          'application/json'
+        );
+        showNotice(
+          locale === 'zh-TW'
+            ? '已匯出模擬診斷報告 (JSON)'
+            : 'Exported simulation report (JSON)'
+        );
+        return;
+      }
+
+      const md = useMatrix
+        ? exportMatrixReportMarkdown(simMatrixReport!)
+        : simResult
+          ? exportSingleSimulationMarkdown(
+              simResult,
+              ctx,
+              simOverrides,
+              activeScenario?.name
+            )
+          : '';
+      if (!md) return;
+
+      if (format === 'copy') {
+        const ok = await copyTextToClipboard(md);
+        showNotice(
+          ok
+            ? locale === 'zh-TW'
+              ? '已複製 Markdown 模擬報告至剪貼簿'
+              : 'Copied Markdown report to clipboard'
+            : locale === 'zh-TW'
+              ? '剪貼簿權限受限，請改用下載 Markdown 報告。'
+              : 'Clipboard blocked; please download Markdown instead.'
+        );
+        return;
+      }
+
+      downloadBlob(
+        `${simRootMachineName}-simulation-report.md`,
+        md,
+        'text/markdown;charset=utf-8'
+      );
+      showNotice(
+        locale === 'zh-TW'
+          ? '已匯出模擬診斷報告 (Markdown)'
+          : 'Exported simulation report (Markdown)'
+      );
+    },
+    [
+      parseSimContext,
+      simScenarios,
+      activeScenarioId,
+      simTab,
+      simMatrixReport,
+      simRootMachineName,
+      simOverrides,
+      simResult,
+      locale,
+      showNotice,
+    ]
+  );
+
+  const handleStartSimPanelResize = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      e.preventDefault();
+      const startX = e.clientX;
+      const startWidth = simPanelWidth;
+      let latestWidth = startWidth;
+      setIsResizingSimPanel(true);
+      document.body.style.cursor = 'col-resize';
+      document.body.style.userSelect = 'none';
+
+      const onPointerMove = (moveEv: PointerEvent) => {
+        const delta = startX - moveEv.clientX;
+        latestWidth = clampSimPanelWidth(startWidth + delta);
+        setSimPanelWidth(latestWidth);
+      };
+
+      const onPointerUp = () => {
+        setIsResizingSimPanel(false);
+        document.body.style.cursor = '';
+        document.body.style.userSelect = '';
+        window.removeEventListener('pointermove', onPointerMove);
+        window.removeEventListener('pointerup', onPointerUp);
+        window.removeEventListener('pointercancel', onPointerUp);
+        try {
+          window.localStorage.setItem(
+            SIM_WIDTH_STORAGE_KEY,
+            String(latestWidth)
+          );
+        } catch {
+          // ignore
+        }
+      };
+
+      window.addEventListener('pointermove', onPointerMove);
+      window.addEventListener('pointerup', onPointerUp);
+      window.addEventListener('pointercancel', onPointerUp);
+    },
+    [simPanelWidth]
+  );
+
+  const handleStartSimDockResize = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      e.preventDefault();
+      const startY = e.clientY;
+      const startHeight = simDockHeight;
+      document.body.style.cursor = 'row-resize';
+      document.body.style.userSelect = 'none';
+
+      const onPointerMove = (moveEv: PointerEvent) => {
+        const delta = startY - moveEv.clientY;
+        setSimDockHeight(clampSimDockHeight(startHeight + delta));
+      };
+
+      const onPointerUp = () => {
+        document.body.style.cursor = '';
+        document.body.style.userSelect = '';
+        window.removeEventListener('pointermove', onPointerMove);
+        window.removeEventListener('pointerup', onPointerUp);
+        window.removeEventListener('pointercancel', onPointerUp);
+      };
+
+      window.addEventListener('pointermove', onPointerMove);
+      window.addEventListener('pointerup', onPointerUp);
+      window.addEventListener('pointercancel', onPointerUp);
+    },
+    [simDockHeight]
+  );
 
   const selectedNode = useMemo(
     () => graph.nodes.find((n) => n.id === selectedNodeId) ?? null,
@@ -2329,8 +3005,7 @@ export default function DesignerApp() {
         onChangeView={(view) => {
           setActiveView(view);
           if (view !== 'simulate') {
-            setSimResult(null);
-            setActiveSimStepIdx(null);
+            setSimIsPlaying(false);
           }
         }}
         onPrimaryExport={handlePrimaryExport}
@@ -2542,6 +3217,9 @@ export default function DesignerApp() {
                 setSelectedNodeId(id);
                 setSelectedEdgeId(null);
                 if (id) setSelectionNonce((n) => n + 1);
+                if (activeView === 'simulate' && id) {
+                  setSimFocusedMockKey(makeScopedNodeKey(activeMachineName, id));
+                }
               }}
               onSelectEdge={(id) => {
                 setSelectionOrigin('canvas');
@@ -2568,7 +3246,34 @@ export default function DesignerApp() {
               onTogglePinRelation={handleTogglePinRelation}
               onJumpToRelationNode={handleJumpToRelationNode}
               onClearRelationFocus={handleClearRelationFocus}
+              isSimulationMode={activeView === 'simulate'}
+              simDimUnvisited={simDimUnvisited}
+              simBreakpoints={activeMachineBreakpoints}
+              simOverriddenNodeIds={activeMachineOverriddenNodes}
+              onToggleSimBreakpoint={(nodeId) =>
+                handleToggleBreakpoint(makeScopedNodeKey(activeMachineName, nodeId))
+              }
             />
+
+            {activeView === 'simulate' && (
+              <SimulationDebugDock
+                result={simResult}
+                activeStepIndex={activeSimStepIdx}
+                open={simDockOpen}
+                height={simDockHeight}
+                locale={locale}
+                onToggleOpen={() => setSimDockOpen((o) => !o)}
+                onStartResize={handleStartSimDockResize}
+                onSelectStep={(idx) => {
+                  setSimIsPlaying(false);
+                  setActiveSimStepIdx(idx);
+                }}
+                onStepPrev={handleStepPrevSimulation}
+                onStepNext={handleStepNextSimulation}
+                onLocateStepInSource={handleLocateSimStepInSource}
+                onFocusStepOnCanvas={(step) => syncCanvasToStep(step, true)}
+              />
+            )}
 
             {validationOpen && (
               <ValidationDrawer
@@ -2607,38 +3312,76 @@ export default function DesignerApp() {
         {/* Right Panel per active view (collapsible via left-edge handle + resizable in Split View) */}
         {activeView !== 'json' && (
           <div className="relative flex shrink-0 h-full z-20">
-            {activeView === 'split' && !rightPanelCollapsed && (
+            {(activeView === 'split' || activeView === 'simulate') &&
+              !rightPanelCollapsed && (
               <div
                 role="separator"
                 aria-orientation="vertical"
                 aria-label={UI_COPY[locale].resizeSplitDivider}
-                aria-valuemin={MIN_SPLIT_PANEL_WIDTH}
-                aria-valuemax={MAX_SPLIT_PANEL_WIDTH}
-                aria-valuenow={splitPanelWidth}
+                aria-valuemin={
+                  activeView === 'split'
+                    ? MIN_SPLIT_PANEL_WIDTH
+                    : MIN_SIM_PANEL_WIDTH
+                }
+                aria-valuemax={
+                  activeView === 'split'
+                    ? MAX_SPLIT_PANEL_WIDTH
+                    : MAX_SIM_PANEL_WIDTH
+                }
+                aria-valuenow={
+                  activeView === 'split' ? splitPanelWidth : simPanelWidth
+                }
                 tabIndex={0}
-                data-testid="split-pane-resizer"
+                data-testid={
+                  activeView === 'split'
+                    ? 'split-pane-resizer'
+                    : 'sim-pane-resizer'
+                }
                 title={UI_COPY[locale].resizeSplitDivider}
-                onPointerDown={handleStartSplitResize}
-                onDoubleClick={handleResetSplitWidth}
-                onKeyDown={(e) => {
-                  if (e.key === 'ArrowLeft') {
-                    e.preventDefault();
-                    setSplitPanelWidth((w) => clampSplitPanelWidth(w + 24));
-                  } else if (e.key === 'ArrowRight') {
-                    e.preventDefault();
-                    setSplitPanelWidth((w) => clampSplitPanelWidth(w - 24));
-                  } else if (e.key === 'Home') {
-                    e.preventDefault();
+                onPointerDown={
+                  activeView === 'split'
+                    ? handleStartSplitResize
+                    : handleStartSimPanelResize
+                }
+                onDoubleClick={() => {
+                  if (activeView === 'split') {
                     handleResetSplitWidth();
+                  } else {
+                    setSimPanelWidth(clampSimPanelWidth(DEFAULT_SIM_PANEL_WIDTH));
+                  }
+                }}
+                onKeyDown={(e) => {
+                  if (activeView === 'split') {
+                    if (e.key === 'ArrowLeft') {
+                      e.preventDefault();
+                      setSplitPanelWidth((w) => clampSplitPanelWidth(w + 24));
+                    } else if (e.key === 'ArrowRight') {
+                      e.preventDefault();
+                      setSplitPanelWidth((w) => clampSplitPanelWidth(w - 24));
+                    } else if (e.key === 'Home') {
+                      e.preventDefault();
+                      handleResetSplitWidth();
+                    }
+                  } else {
+                    if (e.key === 'ArrowLeft') {
+                      e.preventDefault();
+                      setSimPanelWidth((w) => clampSimPanelWidth(w + 24));
+                    } else if (e.key === 'ArrowRight') {
+                      e.preventDefault();
+                      setSimPanelWidth((w) => clampSimPanelWidth(w - 24));
+                    } else if (e.key === 'Home') {
+                      e.preventDefault();
+                      setSimPanelWidth(clampSimPanelWidth(DEFAULT_SIM_PANEL_WIDTH));
+                    }
                   }
                 }}
                 className={`absolute inset-y-0 -left-1.5 w-3 z-20 cursor-col-resize group flex items-center justify-center focus-visible:outline-none ${
-                  isResizingSplit ? 'bg-blue-500/15' : ''
+                  isResizingSplit || isResizingSimPanel ? 'bg-blue-500/15' : ''
                 }`}
               >
                 <div
                   className={`w-0.5 h-full transition-colors ${
-                    isResizingSplit
+                    isResizingSplit || isResizingSimPanel
                       ? 'bg-blue-600 dark:bg-blue-400'
                       : 'bg-transparent group-hover:bg-blue-500/70 group-focus-visible:bg-blue-600'
                   }`}
@@ -2676,10 +3419,12 @@ export default function DesignerApp() {
               style={
                 !rightPanelCollapsed && activeView === 'split'
                   ? { width: splitPanelWidth }
-                  : undefined
+                  : !rightPanelCollapsed && activeView === 'simulate'
+                    ? { width: simPanelWidth }
+                    : undefined
               }
               className={`h-full overflow-hidden flex ${
-                isResizingSplit
+                isResizingSplit || isResizingSimPanel
                   ? ''
                   : 'transition-[width] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)]'
               } ${
@@ -2687,9 +3432,7 @@ export default function DesignerApp() {
                   ? 'w-0 pointer-events-none'
                   : activeView === 'canvas'
                     ? 'w-80'
-                    : activeView === 'split'
-                      ? ''
-                      : 'w-96'
+                    : ''
               }`}
             >
               {activeView === 'canvas' && (
@@ -2753,19 +3496,55 @@ export default function DesignerApp() {
 
               {activeView === 'simulate' && (
                 <SimulationPanel
-                  graph={graph}
+                  rootGraph={simRootGraph}
+                  activeGraph={graph}
+                  machineRegistry={workspace.registry}
+                  reachableMachineNames={simReachableMachineNames}
                   inputContextText={simInputText}
                   inputContextError={simInputError}
                   overrides={simOverrides}
+                  breakpoints={simBreakpointSet}
                   result={simResult}
                   activeStepIndex={activeSimStepIdx}
+                  activeTab={simTab}
+                  onChangeTab={setSimTab}
+                  focusedMockNodeKey={simFocusedMockKey}
+                  autoFollowCanvas={simAutoFollow}
+                  onToggleAutoFollowCanvas={() => setSimAutoFollow((v) => !v)}
+                  dimUnvisitedNodes={simDimUnvisited}
+                  onToggleDimUnvisitedNodes={() => setSimDimUnvisited((v) => !v)}
+                  isPlaying={simIsPlaying}
+                  playSpeed={simPlaySpeed}
+                  onTogglePlay={handleTogglePlaySimulation}
+                  onChangePlaySpeed={setSimPlaySpeed}
+                  pausedAtBreakpoint={simPausedAtBreakpoint}
+                  isStale={simStale}
+                  scenarios={simScenarios}
+                  activeScenarioId={activeScenarioId}
+                  matrixReport={simMatrixReport}
                   locale={locale}
-                  onChangeInputContext={setSimInputText}
-                  onChangeOverride={handleChangeOverride}
-                  onRunAll={handleRunSimulation}
-                  onStepNext={handleStepSimulation}
+                  onChangeInputContext={(text) => {
+                    setSimInputText(text);
+                    setSimStale(true);
+                  }}
+                  onAutoInferContext={handleAutoInferContext}
+                  onChangeScopedOverride={handleChangeScopedOverride}
+                  onClearAllOverrides={handleClearAllOverrides}
+                  onToggleBreakpoint={handleToggleBreakpoint}
+                  onRunOrContinue={handleRunOrContinueSimulation}
+                  onStepPrev={handleStepPrevSimulation}
+                  onStepNext={handleStepNextSimulation}
                   onReset={handleResetSimulation}
-                  onSelectStep={(idx) => setActiveSimStepIdx(idx)}
+                  onSelectStep={(idx) => {
+                    setSimIsPlaying(false);
+                    setActiveSimStepIdx(idx);
+                  }}
+                  onLocateStepInSource={handleLocateSimStepInSource}
+                  onApplyScenario={handleApplyScenario}
+                  onRunAllScenarios={handleRunAllScenarios}
+                  onSaveCustomScenario={handleSaveCustomScenario}
+                  onDeleteCustomScenario={handleDeleteCustomScenario}
+                  onExportReport={handleExportSimReport}
                 />
               )}
             </div>
