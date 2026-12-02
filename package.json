@@ -8,6 +8,9 @@
     "build:pages": "NODE_ENV=production BUILD_TARGET=github-pages next build",
     "build:vsix": "node scripts/build-vsix.mjs",
     "build:vsix:skip-web": "node scripts/build-vsix.mjs --skip-web",
+    "build:vsix:minor": "node scripts/build-vsix.mjs --bump minor",
+    "build:vsix:major": "node scripts/build-vsix.mjs --bump major",
+    "build:vsix:no-bump": "node scripts/build-vsix.mjs --no-bump",
     "start": "next start",
     "lint": "eslint .",
     "clean": "next clean"

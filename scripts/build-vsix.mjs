@@ -6,6 +6,10 @@
  *   npm run build:vsix
  *   npm run build:vsix:skip-web
  *   node scripts/build-vsix.mjs [--skip-web] [--out dist-vsix/custom.vsix]
+ *                              [--bump patch|minor|major] [--no-bump]
+ *
+ * By default the extension patch version is auto-incremented before packaging
+ * (1.0.0 -> 1.0.1) and written back to vscode-extension/package.json.
  */
 
 import fs from 'node:fs';
@@ -249,13 +253,56 @@ function formatBytes(bytes) {
   return `${(kb / 1024).toFixed(2)} MB`;
 }
 
+function bumpVersion(version, level = 'patch') {
+  const match = /^(\d+)\.(\d+)\.(\d+)(.*)$/.exec(String(version).trim());
+  if (!match) {
+    throw new Error(
+      `Cannot auto-bump extension version "${version}". Expected semver format (major.minor.patch).`
+    );
+  }
+  const [, majorRaw, minorRaw, patchRaw, suffix] = match;
+  let major = Number(majorRaw);
+  let minor = Number(minorRaw);
+  let patch = Number(patchRaw);
+
+  if (level === 'major') {
+    major += 1;
+    minor = 0;
+    patch = 0;
+  } else if (level === 'minor') {
+    minor += 1;
+    patch = 0;
+  } else if (level === 'patch') {
+    patch += 1;
+  } else {
+    throw new Error(`Invalid bump level "${level}". Use patch, minor or major.`);
+  }
+
+  return `${major}.${minor}.${patch}${suffix}`;
+}
+
 function main() {
   const args = process.argv.slice(2);
   const skipWeb = args.includes('--skip-web');
   const outIdx = args.indexOf('--out');
   const customOut = outIdx >= 0 ? args[outIdx + 1] : null;
+  const bumpIdx = args.indexOf('--bump');
+  const bumpLevel = bumpIdx >= 0 ? args[bumpIdx + 1] : 'patch';
+  const noBump = args.includes('--no-bump');
 
-  const pkg = JSON.parse(fs.readFileSync(path.join(EXT_DIR, 'package.json'), 'utf-8'));
+  const extPkgPath = path.join(EXT_DIR, 'package.json');
+  const pkg = JSON.parse(fs.readFileSync(extPkgPath, 'utf-8'));
+
+  // Step 0: Auto-increment the extension version (patch by default)
+  if (!noBump) {
+    const previousVersion = pkg.version;
+    const nextVersion = bumpVersion(previousVersion, bumpLevel);
+    pkg.version = nextVersion;
+    fs.writeFileSync(extPkgPath, `${JSON.stringify(pkg, null, 2)}\n`, 'utf-8');
+    console.log(
+      `\n▶ Bumping extension version: ${previousVersion} -> ${nextVersion} (${bumpLevel})`
+    );
+  }
 
   // Step 1: Build Next.js static export for VS Code local server
   if (!skipWeb) {
