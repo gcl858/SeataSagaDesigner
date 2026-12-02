@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -25,7 +25,6 @@ import {
   XCircle,
 } from 'lucide-react';
 import {
-  AI_LAYOUT_QUICK_PROMPTS,
   AI_LAYOUT_STYLES,
   AI_LAYOUT_TIMEOUT_MS,
   AI_LAYOUT_TIMEOUT_SECONDS,
@@ -34,12 +33,18 @@ import {
   AiLayoutStyle,
   applyAiLayoutToGraph,
   computeLayoutMetrics,
-  DEFAULT_MINIMAX_MODEL,
   formatAiLayoutDuration,
   formatLiveElapsedTimer,
   LayoutQualityMetrics,
   MINIMAX_MODEL_OPTIONS,
 } from '@/lib/saga/aiLayout';
+import {
+  AiLayoutPreferencesStore,
+  loadAiLayoutPreferencesFromStorage,
+  resolveStartupPreferences,
+  saveAiLayoutPreferencesToStorage,
+  updateLastDraftInStore,
+} from '@/lib/saga/aiLayoutPresets';
 import {
   AiLayoutDiagnosticDetails,
   diagnoseNonJsonAiResponse,
@@ -52,6 +57,7 @@ import { Locale, UI_COPY } from '@/lib/saga/i18n';
 import { computeGraphEdgeRoutes } from '@/lib/saga/edgeRouting';
 import { SagaGraph, SeataEdgeType, SeataStateType } from '@/lib/saga/types';
 import { withBasePath } from '@/lib/basePath';
+import AiLayoutPreferenceManager from './AiLayoutPreferenceManager';
 
 interface AiLayoutModalProps {
   open: boolean;
@@ -306,20 +312,89 @@ function MetricComparisonRow({
   );
 }
 
-export default function AiLayoutModal({
-  open,
+function buildStartupHintText(
+  resolved: ReturnType<typeof resolveStartupPreferences>,
+  locale: Locale
+): string | null {
+  if (resolved.source === 'default-preset' && resolved.activePresetName) {
+    const boundParts: string[] = [];
+    if (resolved.appliedBoundStyle) {
+      const foundStyle = AI_LAYOUT_STYLES.find((s) => s.id === resolved.style);
+      if (foundStyle) {
+        boundParts.push(locale === 'zh-TW' ? foundStyle.labelZh : foundStyle.labelEn);
+      }
+    }
+    if (resolved.appliedBoundModel) {
+      boundParts.push(resolved.model.replace(/^MiniMax-/, ''));
+    }
+    const suffix = boundParts.length > 0 ? ` · ${boundParts.join(' · ')}` : '';
+    return locale === 'zh-TW'
+      ? `已自動載入預設偏好「${resolved.activePresetName}」${suffix}`
+      : `Auto-loaded default preset "${resolved.activePresetName}"${suffix}`;
+  }
+  if (resolved.source === 'last-draft' && resolved.prompt.length > 0) {
+    return locale === 'zh-TW'
+      ? '已自動還原上次輸入的自訂排版偏好'
+      : 'Restored your last custom layout guidance';
+  }
+  return null;
+}
+
+export default function AiLayoutModal(props: AiLayoutModalProps) {
+  const [generated, setGenerated] = useState<GeneratedState | null>(null);
+  if (!props.open) return null;
+  return (
+    <AiLayoutModalContent
+      {...props}
+      generated={generated}
+      setGenerated={setGenerated}
+    />
+  );
+}
+
+interface AiLayoutModalContentProps extends AiLayoutModalProps {
+  generated: GeneratedState | null;
+  setGenerated: React.Dispatch<React.SetStateAction<GeneratedState | null>>;
+}
+
+function AiLayoutModalContent({
   onClose,
   graph,
   locale,
   onApplyLayout,
   onRunBasicAutoLayout,
-}: AiLayoutModalProps) {
+  generated,
+  setGenerated,
+}: AiLayoutModalContentProps) {
   const t = UI_COPY[locale];
   const isStaticExport = process.env.NEXT_PUBLIC_IS_STATIC_EXPORT === 'true';
 
-  const [style, setStyle] = useState<AiLayoutStyle>('horizontal-swimlane');
-  const [selectedModel, setSelectedModel] = useState<string>(DEFAULT_MINIMAX_MODEL);
-  const [customPrompt, setCustomPrompt] = useState<string>('');
+  const [initialBootstrap] = useState(() => {
+    const { store } = loadAiLayoutPreferencesFromStorage();
+    const resolved = resolveStartupPreferences(store);
+    return {
+      store,
+      resolved,
+      hint: buildStartupHintText(resolved, locale),
+    };
+  });
+
+  const [style, setStyle] = useState<AiLayoutStyle>(initialBootstrap.resolved.style);
+  const [selectedModel, setSelectedModel] = useState<string>(
+    initialBootstrap.resolved.model
+  );
+  const [customPrompt, setCustomPrompt] = useState<string>(
+    initialBootstrap.resolved.prompt
+  );
+  const [preferencesStore, setPreferencesStore] = useState<AiLayoutPreferencesStore>(
+    initialBootstrap.store
+  );
+  const [activePresetId, setActivePresetId] = useState<string | null>(
+    initialBootstrap.resolved.activePresetId
+  );
+  const [startupHint, setStartupHint] = useState<string | null>(
+    initialBootstrap.hint
+  );
   const [loading, setLoading] = useState<boolean>(false);
   const [loadingNotice, setLoadingNotice] = useState<string | null>(null);
   const [elapsedMs, setElapsedMs] = useState<number>(0);
@@ -332,10 +407,68 @@ export default function AiLayoutModal({
   const [copiedDiag, setCopiedDiag] = useState<boolean>(false);
   const [probingEndpoint, setProbingEndpoint] = useState<boolean>(false);
   const [probeSummary, setProbeSummary] = useState<string | null>(null);
-  const [generated, setGenerated] = useState<GeneratedState | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
   const requestStartRef = useRef<number | null>(null);
   const requestSeqRef = useRef<number>(0);
+  const preferencesStoreRef = useRef<AiLayoutPreferencesStore>(preferencesStore);
+  const presetEditorOpenRef = useRef<boolean>(false);
+  const draftSnapshotRef = useRef<{
+    prompt: string;
+    style: AiLayoutStyle;
+    model: string;
+  }>({ prompt: customPrompt, style, model: selectedModel });
+
+  useEffect(() => {
+    preferencesStoreRef.current = preferencesStore;
+  }, [preferencesStore]);
+
+  useEffect(() => {
+    draftSnapshotRef.current = {
+      prompt: customPrompt,
+      style,
+      model: selectedModel,
+    };
+  }, [customPrompt, style, selectedModel]);
+
+  const handleEditorOpenChange = useCallback((isOpen: boolean) => {
+    presetEditorOpenRef.current = isOpen;
+  }, []);
+
+  const handleUpdatePreferencesStore = (nextStore: AiLayoutPreferencesStore) => {
+    preferencesStoreRef.current = nextStore;
+    setPreferencesStore(nextStore);
+    saveAiLayoutPreferencesToStorage(nextStore);
+  };
+
+  const persistCurrentDraftNow = (
+    promptVal: string,
+    styleVal: AiLayoutStyle,
+    modelVal: string
+  ) => {
+    const nextStore = updateLastDraftInStore(preferencesStoreRef.current, {
+      prompt: promptVal,
+      style: styleVal,
+      model: modelVal,
+    });
+    preferencesStoreRef.current = nextStore;
+    setPreferencesStore(nextStore);
+    saveAiLayoutPreferencesToStorage(nextStore);
+  };
+
+  // Debounced persistence of last draft while modal is open
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      const nextStore = updateLastDraftInStore(preferencesStoreRef.current, {
+        prompt: customPrompt,
+        style,
+        model: selectedModel,
+      });
+      preferencesStoreRef.current = nextStore;
+      setPreferencesStore(nextStore);
+      saveAiLayoutPreferencesToStorage(nextStore);
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [customPrompt, style, selectedModel]);
 
   const graphSignature = useMemo(
     () =>
@@ -349,6 +482,7 @@ export default function AiLayoutModal({
     generated && generated.graphSignature === graphSignature ? generated : null;
 
   const handleCloseSafely = () => {
+    persistCurrentDraftNow(customPrompt, style, selectedModel);
     requestSeqRef.current += 1;
     abortControllerRef.current?.abort();
     abortControllerRef.current = null;
@@ -370,9 +504,17 @@ export default function AiLayoutModal({
   }, [loading]);
 
   useEffect(() => {
-    if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (presetEditorOpenRef.current) return;
+        const snap = draftSnapshotRef.current;
+        const nextStore = updateLastDraftInStore(preferencesStoreRef.current, {
+          prompt: snap.prompt,
+          style: snap.style,
+          model: snap.model,
+        });
+        preferencesStoreRef.current = nextStore;
+        saveAiLayoutPreferencesToStorage(nextStore);
         requestSeqRef.current += 1;
         abortControllerRef.current?.abort();
         abortControllerRef.current = null;
@@ -387,7 +529,7 @@ export default function AiLayoutModal({
     return () => {
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [open, onClose]);
+  }, [onClose]);
 
   useEffect(() => {
     return () => {
@@ -396,8 +538,6 @@ export default function AiLayoutModal({
       requestStartRef.current = null;
     };
   }, []);
-
-  if (!open) return null;
 
   const handleCancelRequest = () => {
     const waitedMs =
@@ -494,6 +634,7 @@ export default function AiLayoutModal({
 
   const handleGenerate = async () => {
     if (loading) return;
+    persistCurrentDraftNow(customPrompt, style, selectedModel);
     if (isStaticExport) {
       setErrorMessage(
         locale === 'zh-TW'
@@ -858,49 +999,23 @@ export default function AiLayoutModal({
               </div>
             </div>
 
-            <div>
-              <div className="flex items-center justify-between mb-1.5">
-                <label
-                  htmlFor="ai-layout-custom-prompt"
-                  className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400"
-                >
-                  {locale === 'zh-TW'
-                    ? '2. 自訂排版偏好（選填）'
-                    : '2. Custom Layout Guidance (Optional)'}
-                </label>
-                <span className="text-[11px] font-mono tabular-nums text-slate-400">
-                  {customPrompt.length}/400
-                </span>
-              </div>
-              <textarea
-                id="ai-layout-custom-prompt"
-                rows={3}
-                maxLength={400}
-                value={customPrompt}
-                onChange={(e) => setCustomPrompt(e.target.value)}
-                placeholder={
-                  locale === 'zh-TW'
-                    ? '例如：把風控與失敗節點放在下方，主成功路徑拉成水平直線，補償節點對齊原任務正下方…'
-                    : 'e.g., Align the main happy path horizontally, place compensation tasks directly beneath each service task...'
-                }
-                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-xs text-slate-800 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600 resize-none"
-              />
-              <div className="mt-2 flex flex-wrap gap-1.5">
-                {AI_LAYOUT_QUICK_PROMPTS.map((item) => {
-                  const text = locale === 'zh-TW' ? item.zh : item.en;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => setCustomPrompt(text)}
-                      className="text-[11px] px-2 py-1 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 text-slate-600 dark:text-slate-300 hover:border-blue-400 hover:text-blue-700 dark:hover:text-blue-300 transition-colors cursor-pointer text-left"
-                    >
-                      {text}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
+            <AiLayoutPreferenceManager
+              locale={locale}
+              customPrompt={customPrompt}
+              onChangeCustomPrompt={setCustomPrompt}
+              currentStyle={style}
+              onChangeStyle={setStyle}
+              currentModel={selectedModel}
+              onChangeModel={setSelectedModel}
+              store={preferencesStore}
+              onUpdateStore={handleUpdatePreferencesStore}
+              activePresetId={activePresetId}
+              onChangeActivePresetId={setActivePresetId}
+              startupHint={startupHint}
+              onDismissStartupHint={() => setStartupHint(null)}
+              disabled={loading}
+              onEditorOpenChange={handleEditorOpenChange}
+            />
 
             <div className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 px-3 py-2">
               <label
