@@ -1,0 +1,563 @@
+version: "1.0"
+feature: omni-cash-transaction
+
+defaults:
+  entryOperationId: executeOmniRepayment
+  queryOperationId: queryOmniRepaymentStatus
+  pathParams:
+    creditcardid: "5234567890123456"
+  basePayload:
+    creditcardid: "5234567890123456"
+    partyId: "A123456789"
+    branchCode: "070"
+    transactionDate: "20260805"
+    transactionDateTime: "15061655"
+    postingDayType: "A"
+    postingDate: "20260805"
+    paymentSourceCode: "2500P"
+    operationType: "A"
+    amount: "0000010000"
+    sequenceNumber: "{{nextSeq('SEQSCN')}}"
+
+scenarios:
+  - id: A1
+    name: 正向繳款成功 (200 SUCCESS + L3 + 對帳視圖)
+    machine: omni_cash_transaction
+    tags: [smoke, preset, curl, e2e]
+    vars:
+      seq: "{{nextSeq('SEQA1')}}"
+    steps:
+      - id: exec
+        type: http
+        headers:
+          X-Correlation-Id: "corr-{{vars.seq}}"
+        payload:
+          sequenceNumber: "{{vars.seq}}"
+          amount: "0000010000"
+        expect:
+          httpStatus: 200
+          headers:
+            x-correlation-id: "corr-{{vars.seq}}"
+          body:
+            finalStatus: SUCCESS
+            _finalHttpCode: { exists: false }
+          sqlite:
+            l3CorrelationId: "corr-{{vars.seq}}"
+            l3CountGte: 2
+            l3AllCommitted: true
+            reconViewContains:
+              view: vw_omni_cash_transaction_reconciliation
+              businessKey: "{{vars.seq}}"
+
+  - id: A2
+    name: 核心主機業務拒絕 (200 FAILED E0024)
+    machine: omni_cash_transaction
+    tags: [preset, curl, e2e]
+    steps:
+      - id: exec
+        type: http
+        payload:
+          amount: "0000000001"
+        expect:
+          httpStatus: 200
+          body:
+            finalStatus: FAILED
+            errors.0.error_code: E0024
+
+  - id: A3
+    name: 信用卡主機拒絕並自動 LIFO 補償 (200 ROLLED_BACK)
+    machine: omni_cash_transaction
+    tags: [preset, curl, e2e]
+    vars:
+      seq: "{{nextSeq('SEQA3')}}"
+    steps:
+      - id: exec
+        type: http
+        payload:
+          sequenceNumber: "{{vars.seq}}"
+          amount: "0000000002"
+        expect:
+          httpStatus: 200
+          body:
+            finalStatus: ROLLED_BACK
+          sqlite:
+            l3BusinessKey: "{{vars.seq}}"
+            l3HasCompensation:
+              forwardStepName: CallCoreForward
+              status: COMMITTED
+
+  - id: A4
+    name: 信用卡拒絕且核心回沖失敗 (409 ROLLBACK_FAILED + 自動開立例外案)
+    machine: omni_cash_transaction
+    tags: [preset, curl, e2e]
+    vars:
+      seq: "{{nextSeq('SEQA4')}}"
+    steps:
+      - id: exec
+        type: http
+        payload:
+          sequenceNumber: "{{vars.seq}}"
+          amount: "0000000003"
+        expect:
+          httpStatus: 409
+          body:
+            finalStatus: ROLLBACK_FAILED
+          sqlite:
+            exceptionCaseExists: "{{vars.seq}}"
+
+  - id: A5
+    name: 核心主機系統異常 HTTP 500
+    machine: omni_cash_transaction
+    tags: [preset, e2e]
+    steps:
+      - id: exec
+        type: http
+        payload:
+          amount: "999999999500"
+        expect:
+          httpStatusIn: [200, 202, 500]
+          body:
+            status: 1
+            finalStatus: { notEquals: SUCCESS }
+
+  - id: U1
+    name: 信用卡逾時反查成功 (200 SUCCESS)
+    machine: omni_cash_transaction
+    tags: [preset, curl, e2e]
+    steps:
+      - id: exec
+        type: http
+        payload:
+          amount: "0000000007"
+        expect:
+          httpStatus: 200
+          body:
+            finalStatus: SUCCESS
+
+  - id: U2
+    name: 信用卡逾時反查查無並安全回沖 (200 ROLLED_BACK)
+    machine: omni_cash_transaction
+    tags: [preset, curl, e2e]
+    steps:
+      - id: exec
+        type: http
+        payload:
+          amount: "0000000008"
+        expect:
+          httpStatus: 200
+          body:
+            finalStatus: ROLLED_BACK
+
+  - id: U3
+    name: 信用卡與反查皆逾時轉待查證 (202 PENDING_RECONCILIATION)
+    machine: omni_cash_transaction
+    tags: [preset, curl, e2e]
+    vars:
+      seq: "{{nextSeq('SEQU3')}}"
+    steps:
+      - id: exec
+        type: http
+        payload:
+          sequenceNumber: "{{vars.seq}}"
+          amount: "0000000009"
+        expect:
+          httpStatus: 202
+          body:
+            finalStatus: PENDING_RECONCILIATION
+          sqlite:
+            exceptionCaseExists: "{{vars.seq}}"
+
+  - id: B1
+    name: 主動取消成功 + 重複取消 403 CANCEL_REJECTED
+    machine: omni_cash_transaction
+    tags: [preset, curl, e2e]
+    vars:
+      origSeq: "{{nextSeq('ORIGB1')}}"
+    steps:
+      - id: seed
+        role: setup
+        type: http
+        payload:
+          sequenceNumber: "{{vars.origSeq}}"
+          amount: "0000010000"
+        expect:
+          httpStatus: 200
+      - id: cancel
+        role: main
+        type: http
+        payload:
+          operationType: B
+          originalSequenceNumber: "{{vars.origSeq}}"
+          amount: "0000010000"
+        expect:
+          httpStatus: 200
+          body:
+            finalStatus: CANCELLED
+          sqlite:
+            lockStatus:
+              key: "{{vars.origSeq}}"
+              equals: COMMITTED
+      - id: dupCancel
+        role: verify
+        type: http
+        payload:
+          operationType: B
+          originalSequenceNumber: "{{vars.origSeq}}"
+          amount: "0000010000"
+        expect:
+          httpStatus: 403
+          body:
+            finalStatus: CANCEL_REJECTED
+
+  - id: B2
+    name: 取消查無原交易 (LOOKUP_FAILED)
+    machine: omni_cash_transaction
+    tags: [preset, e2e]
+    steps:
+      - id: exec
+        type: http
+        payload:
+          operationType: B
+          originalSequenceNumber: NON_EXISTENT_ORIG_99
+        expect:
+          httpStatusIn: [400, 403, 404, 500]
+          body:
+            status: 1
+
+  - id: B3_B4
+    name: 取消比對檢核 E0041 金額 / E0042 身分 / E0043 跨日
+    machine: omni_cash_transaction
+    tags: [e2e]
+    vars:
+      origSeq: "{{nextSeq('ORIGMM')}}"
+    steps:
+      - id: seed
+        role: setup
+        type: http
+        payload:
+          sequenceNumber: "{{vars.origSeq}}"
+          amount: "0000010000"
+        expect:
+          httpStatus: 200
+      - id: e0041
+        type: http
+        payload:
+          operationType: B
+          originalSequenceNumber: "{{vars.origSeq}}"
+          amount: "0000099999"
+        expect:
+          httpStatus: 403
+          body:
+            errors.0.error_code: E0041
+      - id: e0042
+        type: http
+        payload:
+          operationType: B
+          originalSequenceNumber: "{{vars.origSeq}}"
+          partyId: B999999999
+        expect:
+          httpStatus: 403
+          body:
+            errors.0.error_code: E0042
+      - id: e0043
+        type: http
+        payload:
+          operationType: B
+          originalSequenceNumber: "{{vars.origSeq}}"
+          transactionDate: "20260806"
+          postingDate: "20260806"
+        expect:
+          httpStatus: 403
+          body:
+            errors.0.error_code: E0043
+
+  - id: B5
+    name: 核心沖銷失敗 (200 CANCEL_FAILED + 釋放取消鎖)
+    machine: omni_cash_transaction
+    tags: [preset, e2e]
+    vars:
+      origSeq: "{{nextSeq('ORIGB5')}}"
+    steps:
+      - id: seed
+        role: setup
+        type: http
+        payload:
+          sequenceNumber: "{{vars.origSeq}}"
+          amount: "0000000004"
+        expect:
+          httpStatus: 200
+      - id: cancel
+        role: main
+        type: http
+        payload:
+          operationType: B
+          originalSequenceNumber: "{{vars.origSeq}}"
+          amount: "0000000004"
+        expect:
+          httpStatus: 200
+          body:
+            finalStatus: CANCEL_FAILED
+          sqlite:
+            isBusinessLocked:
+              workflowId: omni_cash_transaction
+              lockType: CANCEL
+              key: "{{vars.origSeq}}"
+              equals: false
+
+  - id: B6
+    name: 信用卡沖銷失敗並還原核心 (200 CANCEL_ROLLED_BACK + 釋放鎖)
+    machine: omni_cash_transaction
+    tags: [preset, e2e]
+    vars:
+      origSeq: "{{nextSeq('ORIGB6')}}"
+    steps:
+      - id: seed
+        role: setup
+        type: http
+        payload:
+          sequenceNumber: "{{vars.origSeq}}"
+          amount: "0000000005"
+        expect:
+          httpStatus: 200
+      - id: cancel
+        role: main
+        type: http
+        payload:
+          operationType: B
+          originalSequenceNumber: "{{vars.origSeq}}"
+          amount: "0000000005"
+        expect:
+          httpStatus: 200
+          body:
+            finalStatus: CANCEL_ROLLED_BACK
+          sqlite:
+            isBusinessLocked:
+              workflowId: omni_cash_transaction
+              lockType: CANCEL
+              key: "{{vars.origSeq}}"
+              equals: false
+
+  - id: B7
+    name: 取消雙重失敗 (409 CANCEL_ROLLBACK_FAILED + 保留鎖與例外案)
+    machine: omni_cash_transaction
+    tags: [preset, e2e]
+    vars:
+      origSeq: "{{nextSeq('ORIGB7')}}"
+      cancelSeq: "{{nextSeq('SEQB7')}}"
+    steps:
+      - id: seed
+        role: setup
+        type: http
+        payload:
+          sequenceNumber: "{{vars.origSeq}}"
+          amount: "0000000006"
+        expect:
+          httpStatus: 200
+      - id: cancel
+        role: main
+        type: http
+        payload:
+          sequenceNumber: "{{vars.cancelSeq}}"
+          operationType: B
+          originalSequenceNumber: "{{vars.origSeq}}"
+          amount: "0000000006"
+        expect:
+          httpStatus: 409
+          body:
+            finalStatus: CANCEL_ROLLBACK_FAILED
+          sqlite:
+            isBusinessLocked:
+              workflowId: omni_cash_transaction
+              lockType: CANCEL
+              key: "{{vars.origSeq}}"
+              equals: true
+            exceptionCaseExists: "{{vars.cancelSeq}}"
+
+  - id: B8
+    name: 重複序號業務鎖衝突 (409 DUPLICATE_BUSINESS_KEY)
+    machine: omni_cash_transaction
+    tags: [preset, curl, e2e]
+    vars:
+      dupSeq: "{{nextSeq('SEQB8')}}"
+    steps:
+      - id: seed
+        role: setup
+        type: http
+        payload:
+          sequenceNumber: "{{vars.dupSeq}}"
+          amount: "0000010000"
+        expect:
+          httpStatus: 200
+      - id: duplicate
+        role: main
+        type: http
+        payload:
+          sequenceNumber: "{{vars.dupSeq}}"
+          amount: "0000010000"
+        expect:
+          httpStatus: 409
+          body:
+            finalStatus: DUPLICATE_BUSINESS_KEY
+
+  - id: B9
+    name: 冪等重放命中 (200 + X-Idempotent-Replay)
+    machine: omni_cash_transaction
+    tags: [preset, curl, e2e]
+    vars:
+      rpSeq: "{{nextSeq('SEQB9')}}"
+    steps:
+      - id: seed
+        role: setup
+        type: http
+        headers:
+          X-Idempotency-Mode: replay
+        payload:
+          sequenceNumber: "{{vars.rpSeq}}"
+          amount: "0000010000"
+        expect:
+          httpStatus: 200
+      - id: replay
+        role: main
+        type: http
+        headers:
+          X-Idempotency-Mode: replay
+        payload:
+          sequenceNumber: "{{vars.rpSeq}}"
+          amount: "0000010000"
+        expect:
+          httpStatus: 200
+          headers:
+            x-idempotent-replay: "true"
+          body:
+            finalStatus: SUCCESS
+
+  - id: B10
+    name: 冪等重放內容衝突 (409 IDEMPOTENCY_CONFLICT)
+    machine: omni_cash_transaction
+    tags: [preset, curl, e2e]
+    vars:
+      rpSeq: "{{nextSeq('SEQB10')}}"
+    steps:
+      - id: seed
+        role: setup
+        type: http
+        headers:
+          X-Idempotency-Mode: replay
+        payload:
+          sequenceNumber: "{{vars.rpSeq}}"
+          amount: "0000010000"
+        expect:
+          httpStatus: 200
+      - id: conflict
+        role: main
+        type: http
+        headers:
+          X-Idempotency-Mode: replay
+        payload:
+          sequenceNumber: "{{vars.rpSeq}}"
+          amount: "0000020000"
+        expect:
+          httpStatus: 409
+          body:
+            finalStatus: IDEMPOTENCY_CONFLICT
+
+  - id: P1_PREFLIGHT_AND_QUERY
+    name: Pre-Flight 保留欄位防偽 + 失敗不佔鎖重送成功 + Q1/Q2 查詢
+    machine: omni_cash_transaction
+    tags: [e2e, curl]
+    vars:
+      seq: "{{nextSeq('SEQPFQ')}}"
+    steps:
+      - id: spoofed
+        type: http
+        payload:
+          _preflight_validated: true
+          partyId: INVALID
+          sequenceNumber: "{{vars.seq}}"
+        expect:
+          httpStatus: 400
+          body:
+            finalStatus: REJECTED_VALIDATION
+            errors.0.error_code: E0001
+      - id: retryValid
+        type: http
+        payload:
+          sequenceNumber: "{{vars.seq}}"
+          amount: "0000010000"
+        expect:
+          httpStatus: 200
+          body:
+            finalStatus: SUCCESS
+      - id: queryFound
+        type: query
+        pathParams:
+          creditcardid: "5234567890123456"
+          sequenceNumber: "{{vars.seq}}"
+        expect:
+          httpStatus: 200
+          body:
+            found: true
+            finalStatus: SUCCESS
+      - id: queryMissing
+        type: query
+        pathParams:
+          creditcardid: "5234567890123456"
+          sequenceNumber: "MISSING_{{vars.seq}}"
+        expect:
+          httpStatus: 404
+          body:
+            finalStatus: NOT_FOUND
+
+  - id: P5
+    name: 參數型別格式錯誤 (400 REJECTED_VALIDATION)
+    machine: omni_cash_transaction
+    tags: [preset, e2e]
+    steps:
+      - id: exec
+        type: http
+        payload:
+          amount: INVALID_AMT
+        expect:
+          httpStatus: 400
+          body:
+            finalStatus: REJECTED_VALIDATION
+
+  - id: VAL
+    name: 欄位檢核失敗 E0001 (400 REJECTED_VALIDATION)
+    machine: omni_cash_transaction
+    tags: [preset, curl]
+    steps:
+      - id: exec
+        type: http
+        payload:
+          partyId: INVALID
+        expect:
+          httpStatus: 400
+          body:
+            finalStatus: REJECTED_VALIDATION
+            errors.0.error_code: E0001
+
+  - id: U3_FOUR_EYES
+    name: 202 待查證案 + Four-Eyes 雙人覆核補償 (RESOLVED)
+    machine: omni_cash_transaction
+    tags: [e2e, curl]
+    vars:
+      seq: "{{nextSeq('SEQFE')}}"
+    steps:
+      - id: triggerU3
+        type: http
+        payload:
+          sequenceNumber: "{{vars.seq}}"
+          amount: "0000000009"
+        expect:
+          httpStatus: 202
+          body:
+            finalStatus: PENDING_RECONCILIATION
+      - id: adminFourEyes
+        type: admin_four_eyes
+        businessKey: "{{vars.seq}}"
+        action: COMPENSATE
+        makerId: maker1
+        checkerId: checker1
+        expect:
+          finalCaseStatus: RESOLVED
