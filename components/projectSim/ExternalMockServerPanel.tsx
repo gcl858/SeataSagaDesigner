@@ -42,6 +42,7 @@ import TrafficLogInspector, {
   formatLogTimeFull,
   formatLogTimeShort,
 } from './TrafficLogInspector';
+import DataSourceChip from './DataSourceChip';
 import type {
   ChaosOverrideMode,
   DryRunRuleResult,
@@ -63,6 +64,7 @@ interface ExternalMockServerPanelProps {
   focusedOpId?: string | null;
   focusedRuleIndex?: number | null;
   livePortMap?: Record<number, number>;
+  onInspectSourceFile?: (filePath: string) => void;
   onStateMutated: () => void;
 }
 
@@ -101,6 +103,7 @@ export default function ExternalMockServerPanel({
   focusedOpId,
   focusedRuleIndex,
   livePortMap,
+  onInspectSourceFile,
   onStateMutated,
 }: ExternalMockServerPanelProps) {
   const isZh = locale === 'zh-TW';
@@ -686,6 +689,10 @@ export default function ExternalMockServerPanel({
                         </span>
                         {op.path}
                       </div>
+                      <div className="text-[10px] font-mono text-slate-400 dark:text-slate-500 truncate" title={op.specFile}>
+                        {op.specFile.split('/').pop()}
+                        {op.rulesFile ? ` · ${op.rulesFile.split('/').pop()}` : ''}
+                      </div>
                       {chaos && (
                         <div className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 text-[10px] font-mono font-semibold">
                           <Zap className="w-2.5 h-2.5" />
@@ -1056,6 +1063,15 @@ export default function ExternalMockServerPanel({
           locale={locale}
           maskPii={maskPii}
           canOpenInTester={Boolean(selectedLog && findExternalOpForLog(selectedLog))}
+          sourceSpecFile={selectedLog ? findExternalOpForLog(selectedLog)?.specFile : undefined}
+          sourceRuleFile={(() => {
+            if (!selectedLog) return undefined;
+            const matchedOp = findExternalOpForLog(selectedLog);
+            if (!matchedOp || selectedLog.matchedRuleIndex === null) return undefined;
+            const opKey = `${matchedOp.specFile}#${matchedOp.opId}`;
+            return session.mockServer.getRulesForOp(opKey)[selectedLog.matchedRuleIndex]?.sourceFile;
+          })()}
+          onInspectSourceFile={onInspectSourceFile}
           onSelectPrev={() => {
             if (selectedLogIndex > 0) {
               setSelectedLogId(filteredLogs[selectedLogIndex - 1].id);
@@ -1088,8 +1104,47 @@ export default function ExternalMockServerPanel({
                       {selectedOp.path}
                     </span>
                   </div>
-                  <div className="text-[11px] font-mono text-slate-400 mt-0.5 truncate">
-                    {selectedOp.rulesFile || selectedOp.specFile}
+                  <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                    <DataSourceChip
+                      locale={locale}
+                      prefix="OpenAPI"
+                      path={selectedOp.specFile}
+                      onInspectFile={onInspectSourceFile}
+                    />
+                    {selectedOp.rulesFiles.length > 0 ? (
+                      selectedOp.rulesFiles.map((rf) => (
+                        <DataSourceChip
+                          key={rf}
+                          locale={locale}
+                          prefix={isZh ? '規則檔' : 'Rules'}
+                          path={rf}
+                          detail={
+                            selectedOp.ruleDiscoveryMode === 'convention'
+                              ? isZh
+                                ? '依慣例命名自動探索載入'
+                                : 'Auto-discovered by convention'
+                              : isZh
+                                ? '透過 x-mock-rules-include 載入'
+                                : 'Loaded via x-mock-rules-include'
+                          }
+                          onInspectFile={onInspectSourceFile}
+                        />
+                      ))
+                    ) : selectedOp.ruleDiscoveryMode === 'inline' ? (
+                      <DataSourceChip
+                        locale={locale}
+                        prefix={isZh ? '規則' : 'Rules'}
+                        path={selectedOp.specFile}
+                        label={isZh ? '內嵌 x-mock-rules' : 'Inline x-mock-rules'}
+                        onInspectFile={onInspectSourceFile}
+                      />
+                    ) : (
+                      <DataSourceChip
+                        locale={locale}
+                        kind="synthetic"
+                        label={isZh ? '無規則檔（OpenAPI 2xx 合成）' : 'No rules (OpenAPI 2xx fallback)'}
+                      />
+                    )}
                   </div>
                 </div>
 
@@ -1249,6 +1304,20 @@ export default function ExternalMockServerPanel({
                                 {dryRunResults?.winningIndex === idx ? ' ★' : ''}
                               </span>
                             )}
+                            {!rule.sourceFile ? (
+                              <DataSourceChip
+                                locale={locale}
+                                kind="override"
+                                label={isZh ? '記憶體新增' : 'In-Memory'}
+                              />
+                            ) : selectedOp.rulesFiles.length > 1 ? (
+                              <DataSourceChip
+                                locale={locale}
+                                path={rule.sourceFile}
+                                compact
+                                onInspectFile={onInspectSourceFile}
+                              />
+                            ) : null}
                           </div>
 
                           <div className="flex items-center gap-1 shrink-0">

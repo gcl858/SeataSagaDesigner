@@ -23,11 +23,13 @@ import type {
   ScenarioMatrixSummary,
   ScenarioRunResult,
 } from '@/lib/projectSim/types';
+import DataSourceChip from './DataSourceChip';
 
 interface ProjectScenariosPanelProps {
   session: ProjectSimulatorSession;
   locale: Locale;
   onReplayExecutionOnCanvas: (exec: EntryExecutionResponse) => void;
+  onInspectSourceFile?: (filePath: string) => void;
   onStateMutated: () => void;
 }
 
@@ -35,6 +37,7 @@ export default function ProjectScenariosPanel({
   session,
   locale,
   onReplayExecutionOnCanvas,
+  onInspectSourceFile,
   onStateMutated,
 }: ProjectScenariosPanelProps) {
   const isZh = locale === 'zh-TW';
@@ -127,13 +130,28 @@ export default function ProjectScenariosPanel({
               <span>{isZh ? '專案劇本與 E2E 自動化驗證矩陣' : 'Project Scenarios & E2E Matrix Runner'}</span>
               <span className="text-xs font-mono text-slate-500">({scenarios.length})</span>
             </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              {session.bundle.scenariosFile
-                ? `${isZh ? '來源：' : 'Source: '}${session.bundle.scenariosFile.path}`
-                : isZh
-                  ? '專案未含 tests/scenarios.yaml，已自動從外部 Mock 規則哨兵合成可執行情境。'
-                  : 'Auto-synthesized from External Mock rule sentinels (no tests/scenarios.yaml found).'}
-            </p>
+            <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
+              {session.bundle.scenariosFile ? (
+                <>
+                  <span>{isZh ? '資料來源：' : 'Source:'}</span>
+                  <DataSourceChip
+                    locale={locale}
+                    path={session.bundle.scenariosFile.path}
+                    onInspectFile={onInspectSourceFile}
+                  />
+                </>
+              ) : (
+                <DataSourceChip
+                  locale={locale}
+                  kind="synthetic"
+                  label={
+                    isZh
+                      ? '自動由外部 Mock 規則哨兵合成（專案未含 tests/scenarios.yaml）'
+                      : 'Auto-synthesized from External Mock rule sentinels (no tests/scenarios.yaml)'
+                  }
+                />
+              )}
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -304,6 +322,15 @@ export default function ProjectScenariosPanel({
                       Auto
                     </span>
                   )}
+                  {sc.sourceFile && sc.source === 'synthesized-sentinel' && (
+                    <DataSourceChip
+                      locale={locale}
+                      path={sc.sourceFile}
+                      compact
+                      onInspectFile={onInspectSourceFile}
+                      className="hidden md:inline-flex"
+                    />
+                  )}
                   <span className="text-[11px] font-mono text-slate-400 shrink-0">
                     {sc.steps.length} {isZh ? '步' : 'steps'}
                   </span>
@@ -344,6 +371,28 @@ export default function ProjectScenariosPanel({
 
               {isExpanded && (
                 <div className="px-6 pb-3.5 pt-1 bg-slate-50/60 dark:bg-slate-950/50 space-y-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {sc.sourceFile && (
+                      <DataSourceChip
+                        locale={locale}
+                        prefix={isZh ? '劇本來源' : 'Source'}
+                        path={sc.sourceFile}
+                        onInspectFile={onInspectSourceFile}
+                      />
+                    )}
+                    {sc.machine && (() => {
+                      const sl = session.bundle.stateLangs.find((s) => s.id === sc.machine);
+                      return sl ? (
+                        <DataSourceChip
+                          locale={locale}
+                          prefix={isZh ? '目標流程' : 'Machine'}
+                          path={sl.file}
+                          compact
+                          onInspectFile={onInspectSourceFile}
+                        />
+                      ) : null;
+                    })()}
+                  </div>
                   {sc.description && (
                     <p className="text-[11px] text-slate-500 dark:text-slate-400">
                       {sc.description}

@@ -18,11 +18,13 @@ import {
 import type { Locale } from '@/lib/saga/i18n';
 import type { SimulationResult } from '@/lib/saga/types';
 import type { ProjectSimulatorSession } from '@/lib/projectSim/projectSession';
+import DataSourceChip from './DataSourceChip';
 
 interface ProjectAuditPanelProps {
   session: ProjectSimulatorSession;
   locale: Locale;
   onReplaySimulationOnCanvas: (sim: SimulationResult) => void;
+  onInspectSourceFile?: (filePath: string) => void;
   onStateMutated: () => void;
 }
 
@@ -30,6 +32,7 @@ export default function ProjectAuditPanel({
   session,
   locale,
   onReplaySimulationOnCanvas,
+  onInspectSourceFile,
   onStateMutated,
 }: ProjectAuditPanelProps) {
   const isZh = locale === 'zh-TW';
@@ -59,6 +62,11 @@ export default function ProjectAuditPanel({
     return keys;
   }, [reconRows]);
   const reconHosts = session.bundle.reconciliationProfiles[0]?.hosts ?? [];
+  const reconSourceFile = session.bundle.reconciliationProfiles[0]?.file;
+  const stateLangFileById = useMemo(
+    () => new Map(session.bundle.stateLangs.map((s) => [s.id, s.file])),
+    [session.bundle.stateLangs]
+  );
   const alertStatusHint =
     session.bundle.feature.alertStatuses && session.bundle.feature.alertStatuses.length > 0
       ? session.bundle.feature.alertStatuses.join(' / ')
@@ -225,7 +233,12 @@ export default function ProjectAuditPanel({
                         {inst.businessKey || inst.id}
                       </span>
                       <span className="text-slate-400">·</span>
-                      <span className="text-sky-700 dark:text-sky-400">{inst.machineName}</span>
+                      <span
+                        className="text-sky-700 dark:text-sky-400"
+                        title={stateLangFileById.get(inst.machineName) ?? inst.machineName}
+                      >
+                        {inst.machineName}
+                      </span>
                       <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[11px]">
                         {String(wfData?.finalStatus ?? inst.status)}
                       </span>
@@ -373,10 +386,27 @@ export default function ProjectAuditPanel({
         {/* Four-Eyes Exception Cases */}
         <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
           <div className="px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-xs font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
-              <ShieldCheck className="w-3.5 h-3.5 text-orange-600 dark:text-orange-400" />
-              <span>{isZh ? '異常工單與四眼覆核 (Maker-Checker)' : 'Exception Cases (Four-Eyes)'}</span>
-            </h3>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <h3 className="text-xs font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+                <ShieldCheck className="w-3.5 h-3.5 text-orange-600 dark:text-orange-400" />
+                <span>{isZh ? '異常工單與四眼覆核 (Maker-Checker)' : 'Exception Cases (Four-Eyes)'}</span>
+              </h3>
+              {session.bundle.feature.featureYamlPath ? (
+                <DataSourceChip
+                  locale={locale}
+                  prefix={isZh ? '告警規則' : 'Alerts'}
+                  path={session.bundle.feature.featureYamlPath}
+                  compact
+                  onInspectFile={onInspectSourceFile}
+                />
+              ) : (
+                <DataSourceChip
+                  locale={locale}
+                  kind="synthetic"
+                  label={isZh ? '平台預設告警狀態' : 'Default Alert Statuses'}
+                />
+              )}
+            </div>
             <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-500">
               <span>{isZh ? '目前操作員:' : 'Operator:'}</span>
               <input
@@ -519,16 +549,32 @@ export default function ProjectAuditPanel({
 
       {/* SECTION 3: Reconciliation View */}
       <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
-        <div className="px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
-          <h3 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-            {reconHosts.length > 0
-              ? isZh
-                ? '多主機對帳視圖 (Reconciliation View)'
-                : 'Multi-Host Reconciliation View'
-              : isZh
-                ? '執行摘要與對帳匯出 (Execution Summary & CSV)'
-                : 'Execution Summary & CSV Export'}
-          </h3>
+        <div className="px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+              {reconHosts.length > 0
+                ? isZh
+                  ? '多主機對帳視圖 (Reconciliation View)'
+                  : 'Multi-Host Reconciliation View'
+                : isZh
+                  ? '執行摘要與對帳匯出 (Execution Summary & CSV)'
+                  : 'Execution Summary & CSV Export'}
+            </h3>
+            {reconSourceFile ? (
+              <DataSourceChip
+                locale={locale}
+                prefix={isZh ? '對帳設定' : 'Profile'}
+                path={reconSourceFile}
+                onInspectFile={onInspectSourceFile}
+              />
+            ) : (
+              <DataSourceChip
+                locale={locale}
+                kind="synthetic"
+                label={isZh ? '無對帳檔（動態摘要欄位）' : 'No profile (dynamic summary)'}
+              />
+            )}
+          </div>
           <button
             type="button"
             disabled={reconRows.length === 0}

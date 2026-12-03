@@ -8,6 +8,11 @@ export interface VirtualProjectFile {
   content: string;
 }
 
+export interface SkippedProjectFile {
+  path: string;
+  reason: 'unsupported-extension' | 'too-large' | 'file-limit';
+}
+
 export interface MockRule {
   id: string;
   name?: string;
@@ -62,6 +67,7 @@ export interface LoadedOpenApiOperation {
   specTitle?: string;
   rulesFile?: string;
   rulesFiles: string[];
+  ruleDiscoveryMode?: 'explicit-include' | 'convention' | 'inline' | 'none';
   ruleIncludeRefs: string[];
   ruleIncludeErrors: RuleIncludeError[];
   spec: Record<string, unknown>;
@@ -85,6 +91,7 @@ export interface LoadedStateLangEntry {
   id: string;
   role: 'parent' | 'child' | string;
   file: string;
+  layoutFile?: string;
   content: string;
   format: 'yaml' | 'json';
   graph: SagaGraph;
@@ -146,6 +153,7 @@ export interface LoadedProjectBundle {
   loadedAt: string;
   feature: LoadedFeatureMeta;
   files: VirtualProjectFile[];
+  skippedFiles?: SkippedProjectFile[];
   internalOps: LoadedOpenApiOperation[];
   externalOps: LoadedOpenApiOperation[];
   stateLangs: LoadedStateLangEntry[];
@@ -482,6 +490,7 @@ export interface ScenarioDefinition {
   machine?: string;
   tags: string[];
   source: 'scenarios-yaml' | 'synthesized-sentinel';
+  sourceFile?: string;
   vars?: Record<string, string>;
   steps: ScenarioStepDefinition[];
 }
@@ -652,4 +661,113 @@ export interface LiveServerStatusSnapshot {
   syncSeq: number;
   listeners: LiveListenerStatus[];
   delta?: LiveSessionSyncDelta;
+}
+
+// ---- File Lineage & Data Source Provenance ----
+
+export type FileUsageStatus = 'active' | 'metadata-only' | 'error' | 'unused';
+
+export type FileUnusedKind = 'expected-auxiliary' | 'orphan-or-disabled';
+
+export type FileRoleCategory =
+  | 'manifest'
+  | 'internal-api'
+  | 'external-api'
+  | 'mock-rules'
+  | 'statelang'
+  | 'layout-sidecar'
+  | 'mock-plugin'
+  | 'java-service'
+  | 'reconciliation'
+  | 'scenarios'
+  | 'database'
+  | 'docs'
+  | 'test-code'
+  | 'other';
+
+export type ProjectSimSectionId =
+  | 'ribbon'
+  | 'api-flow'
+  | 'mocks'
+  | 'scenarios'
+  | 'audit'
+  | 'validator'
+  | 'live-servers'
+  | 'settings';
+
+export interface FileUsageJumpAction {
+  tab: 'api-flow' | 'mocks' | 'scenarios' | 'audit' | 'validator';
+  opId?: string;
+  machineName?: string;
+  scenarioId?: string;
+}
+
+export interface FileUsageTarget {
+  section: ProjectSimSectionId;
+  sectionZh: string;
+  sectionEn: string;
+  detailsZh: string;
+  detailsEn: string;
+  jumpAction?: FileUsageJumpAction;
+}
+
+export interface FileReferenceEdge {
+  path: string;
+  relationZh: string;
+  relationEn: string;
+}
+
+export interface FileExtractedItem {
+  kind: string;
+  label: string;
+  meta?: string;
+}
+
+export interface ProjectFileLineageEntry {
+  path: string;
+  name: string;
+  directory: string;
+  extension: string;
+  sizeBytes: number;
+  lineCount: number;
+  role: FileRoleCategory;
+  status: FileUsageStatus;
+  unusedKind?: FileUnusedKind;
+  reasonZh: string;
+  reasonEn: string;
+  usedBy: FileUsageTarget[];
+  references: FileReferenceEdge[];
+  referencedBy: FileReferenceEdge[];
+  issueIds: string[];
+  extractedItems: FileExtractedItem[];
+}
+
+export interface SyntheticSourceItem {
+  id: string;
+  section: ProjectSimSectionId;
+  sectionZh: string;
+  sectionEn: string;
+  kind: 'synthetic' | 'override' | 'stub';
+  titleZh: string;
+  titleEn: string;
+  detailZh: string;
+  detailEn: string;
+  jumpAction?: FileUsageJumpAction;
+}
+
+export interface ProjectFileLineageReport {
+  analyzedAt: string;
+  totalFiles: number;
+  counts: {
+    active: number;
+    metadataOnly: number;
+    error: number;
+    unused: number;
+    unusedAuxiliary: number;
+    unusedOrphan: number;
+  };
+  files: ProjectFileLineageEntry[];
+  byPath: Record<string, ProjectFileLineageEntry>;
+  syntheticSources: SyntheticSourceItem[];
+  skippedFiles: SkippedProjectFile[];
 }

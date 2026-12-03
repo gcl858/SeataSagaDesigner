@@ -56,6 +56,7 @@ import type {
   ScenarioDefinition,
   TrafficLogEntry,
 } from '@/lib/projectSim/types';
+import DataSourceChip from './DataSourceChip';
 
 interface EntryApiFlowWorkspaceProps {
   session: ProjectSimulatorSession;
@@ -63,8 +64,12 @@ interface EntryApiFlowWorkspaceProps {
   activeExecution: EntryExecutionResponse | null;
   activeSimResult: SimulationResult | null;
   livePortMap?: Record<number, number>;
+  focusedOpId?: string;
+  focusedMachineName?: string;
+  focusedTargetNonce?: number;
   onExecutionComplete: (res: EntryExecutionResponse) => void;
   onInspectExternalOp: (opId: string, ruleIndex?: number | null) => void;
+  onInspectSourceFile?: (filePath: string) => void;
   onStateMutated: () => void;
 }
 
@@ -94,8 +99,12 @@ export default function EntryApiFlowWorkspace({
   activeExecution,
   activeSimResult,
   livePortMap,
+  focusedOpId,
+  focusedMachineName,
+  focusedTargetNonce,
   onExecutionComplete,
   onInspectExternalOp,
+  onInspectSourceFile,
   onStateMutated,
 }: EntryApiFlowWorkspaceProps) {
   const isZh = locale === 'zh-TW';
@@ -307,6 +316,30 @@ export default function EntryApiFlowWorkspace({
     availableMachineNames[0] ??
     '';
   const activeGraph: SagaGraph | undefined = machineGraphs[activeMachineName];
+
+  const stateLangFileById = useMemo(
+    () => new Map(session.bundle.stateLangs.map((s) => [s.id, s])),
+    [session.bundle.stateLangs]
+  );
+  const activeMachineEntry = activeMachineName ? stateLangFileById.get(activeMachineName) : undefined;
+  const activeMachineOverridden = Boolean(
+    activeMachineName && session.getDesignerOverriddenMachineNames().includes(activeMachineName)
+  );
+  const selectedOpWorkflowEntry = selectedOp?.workflowId
+    ? stateLangFileById.get(selectedOp.workflowId)
+    : undefined;
+
+  // Respond to reverse jumps from Contract Diagnostics ("用到哪裡 -> 前往查看")
+  useEffect(() => {
+    if (!focusedTargetNonce) return;
+    if (focusedOpId && internalOps.some((o) => o.opId === focusedOpId)) {
+      handleSelectEntryOp(focusedOpId);
+    }
+    if (focusedMachineName && machineGraphs[focusedMachineName]) {
+      setNavStack([{ machineName: focusedMachineName }]);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusedOpId, focusedMachineName, focusedTargetNonce]);
 
   // Collect all selectable crash-injection targets across project machines
   const crashTargetOptions = useMemo(() => {
@@ -694,6 +727,40 @@ export default function EntryApiFlowWorkspace({
                   )}
                 </div>
               )}
+
+              {selectedOp && (
+                <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                  {selectedOp.isSyntheticDirect ? (
+                    <DataSourceChip
+                      locale={locale}
+                      kind="synthetic"
+                      prefix={isZh ? '入口規格' : 'Spec'}
+                      label={isZh ? '自動合成 Direct 入口' : 'Auto Direct Entry'}
+                      detail={
+                        isZh
+                          ? '未包含 specs/internal/*.yaml，由狀態機變數自動推導'
+                          : 'No specs/internal/*.yaml; inferred from state machine variables'
+                      }
+                    />
+                  ) : (
+                    <DataSourceChip
+                      locale={locale}
+                      prefix={isZh ? '規格' : 'Spec'}
+                      path={selectedOp.specFile}
+                      onInspectFile={onInspectSourceFile}
+                    />
+                  )}
+                  {selectedOpWorkflowEntry && (
+                    <DataSourceChip
+                      locale={locale}
+                      prefix={isZh ? '流程' : 'Saga'}
+                      path={selectedOpWorkflowEntry.file}
+                      compact
+                      onInspectFile={onInspectSourceFile}
+                    />
+                  )}
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -705,9 +772,25 @@ export default function EntryApiFlowWorkspace({
               {/* Quick Fill Presets Strip */}
               {quickPresets.length > 0 && selectedOp.queryMode !== 'by-business-key' && (
                 <div className="space-y-1.5">
-                  <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
-                    <span className="font-medium">
-                      {isZh ? '快速帶入情境載荷' : 'Quick Fill Presets'}
+                  <div className="flex items-center justify-between gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+                    <span className="inline-flex items-center gap-1.5 min-w-0">
+                      <span className="font-medium shrink-0">
+                        {isZh ? '快速帶入情境載荷' : 'Quick Fill Presets'}
+                      </span>
+                      {session.bundle.scenariosFile ? (
+                        <DataSourceChip
+                          locale={locale}
+                          path={session.bundle.scenariosFile.path}
+                          compact
+                          onInspectFile={onInspectSourceFile}
+                        />
+                      ) : (
+                        <DataSourceChip
+                          locale={locale}
+                          kind="synthetic"
+                          label={isZh ? '_mocks 哨兵合成' : 'Mock Sentinels'}
+                        />
+                      )}
                     </span>
                       <button
                         type="button"
@@ -782,8 +865,23 @@ export default function EntryApiFlowWorkspace({
               {selectedOp.queryMode !== 'by-business-key' && selectedOp.method !== 'GET' && (
                 <div className="space-y-2">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-                      {isZh ? '請求載荷 (Request Body)' : 'Request Body'}
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-600 dark:text-slate-300 min-w-0">
+                      <span>{isZh ? '請求載荷 (Request Body)' : 'Request Body'}</span>
+                      {!selectedOp.isSyntheticDirect ? (
+                        <DataSourceChip
+                          locale={locale}
+                          prefix="Schema"
+                          path={selectedOp.specFile}
+                          compact
+                          onInspectFile={onInspectSourceFile}
+                        />
+                      ) : selectedOpWorkflowEntry ? (
+                        <DataSourceChip
+                          locale={locale}
+                          kind="synthetic"
+                          label={isZh ? `推導自 ${selectedOpWorkflowEntry.id}` : `Inferred from ${selectedOpWorkflowEntry.id}`}
+                        />
+                      ) : null}
                     </span>
                     <div className="inline-flex items-center p-0.5 bg-slate-100 dark:bg-slate-800 rounded-md">
                       <button
@@ -1273,11 +1371,13 @@ export default function EntryApiFlowWorkspace({
               <div className="flex items-center gap-1">
                 {availableMachineNames.map((mName) => {
                   const visitedCount = activeSimResult?.visitedByMachine[mName]?.nodeIds.length ?? 0;
+                  const slEntry = stateLangFileById.get(mName);
                   return (
                     <button
                       key={mName}
                       type="button"
                       onClick={() => setNavStack([{ machineName: mName }])}
+                      title={slEntry ? `${mName} (${slEntry.file})` : mName}
                       className={`px-2 py-0.5 rounded text-[11px] font-mono transition-colors cursor-pointer whitespace-nowrap ${
                         activeMachineName === mName
                           ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 font-semibold'
@@ -1293,6 +1393,33 @@ export default function EntryApiFlowWorkspace({
                     </button>
                   );
                 })}
+              </div>
+            )}
+            {activeMachineEntry && (
+              <div className="hidden xl:flex items-center gap-1 shrink-0">
+                <DataSourceChip
+                  locale={locale}
+                  path={activeMachineEntry.file}
+                  compact
+                  detail={
+                    activeMachineEntry.layoutFile
+                      ? `${isZh ? '配對座標檔' : 'Paired layout'}: ${activeMachineEntry.layoutFile}`
+                      : undefined
+                  }
+                  onInspectFile={onInspectSourceFile}
+                />
+                {activeMachineOverridden && (
+                  <DataSourceChip
+                    locale={locale}
+                    kind="override"
+                    label={isZh ? '畫布熱套用' : 'Live Canvas'}
+                    detail={
+                      isZh
+                        ? '目前由「畫布設計」記憶體版本即時覆寫檔案定義'
+                        : 'Overridden in-memory by Designer Canvas Live Sync'
+                    }
+                  />
+                )}
               </div>
             )}
           </div>

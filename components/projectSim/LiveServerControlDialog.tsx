@@ -29,6 +29,7 @@ import type {
   LiveServerStatusSnapshot,
   PlannedPortListener,
 } from '@/lib/projectSim/types';
+import DataSourceChip from './DataSourceChip';
 
 interface LiveServerControlDialogProps {
   dialogRef: React.RefObject<HTMLDialogElement | null>;
@@ -46,6 +47,7 @@ interface LiveServerControlDialogProps {
   onStart: () => void;
   onStop: () => void;
   onReplayExecution: (exec: EntryExecutionResponse) => void;
+  onInspectSourceFile?: (filePath: string) => void;
 }
 
 const METHOD_COLOR: Record<string, string> = {
@@ -72,6 +74,7 @@ export default function LiveServerControlDialog({
   onStart,
   onStop,
   onReplayExecution,
+  onInspectSourceFile,
 }: LiveServerControlDialogProps) {
   const isZh = locale === 'zh-TW';
   const headingId = useId();
@@ -341,6 +344,19 @@ export default function LiveServerControlDialog({
                           OpenAPI server: {plan.sourceServerUrls.join(', ') || `:${plan.specPort}`} ·{' '}
                           {plan.routes.length} {isZh ? '條路由' : 'routes'}
                         </div>
+                        <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                          {[...new Set(plan.routes.map((r) => r.specFile).filter((f) => f && !f.startsWith('(')))].map(
+                            (sf) => (
+                              <DataSourceChip
+                                key={sf}
+                                locale={locale}
+                                path={sf}
+                                compact
+                                onInspectFile={onInspectSourceFile}
+                              />
+                            )
+                          )}
+                        </div>
                         {live?.error && (
                           <div className="text-[11px] text-red-600 dark:text-red-400 font-mono">
                             {live.error}
@@ -423,6 +439,15 @@ export default function LiveServerControlDialog({
                                 <span className="text-[10px] text-slate-400 shrink-0">
                                   ({route.opId})
                                 </span>
+                                {route.specFile && !route.specFile.startsWith('(') && (
+                                  <DataSourceChip
+                                    locale={locale}
+                                    path={route.specFile}
+                                    compact
+                                    onInspectFile={onInspectSourceFile}
+                                    className="hidden sm:inline-flex"
+                                  />
+                                )}
                               </div>
                               <div className="flex items-center gap-1 shrink-0">
                                 <button

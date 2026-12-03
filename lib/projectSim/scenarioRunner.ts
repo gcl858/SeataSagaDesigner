@@ -57,6 +57,7 @@ export function loadScenariosFromBundle(
               machine: typeof raw.machine === 'string' ? raw.machine : bundle.rootMachineName ?? undefined,
               tags: Array.isArray(raw.tags) ? raw.tags.map(String) : [],
               source: 'scenarios-yaml',
+              sourceFile: bundle.scenariosFile.path,
               vars: raw.vars && typeof raw.vars === 'object' ? raw.vars : undefined,
               steps: Array.isArray(raw.steps) ? (raw.steps as ScenarioStepDefinition[]) : [],
             });
@@ -87,6 +88,7 @@ export function loadScenariosFromBundle(
       machine: primaryEntry.workflowId ?? bundle.rootMachineName ?? undefined,
       tags: ['auto', 'smoke'],
       source: 'synthesized-sentinel',
+      sourceFile: primaryEntry.isSyntheticDirect ? undefined : primaryEntry.specFile,
       steps: [
         {
           id: 'exec',
@@ -134,6 +136,9 @@ export function loadScenariosFromBundle(
             machine: primaryEntry.workflowId ?? bundle.rootMachineName ?? undefined,
             tags: ['auto', 'sentinel'],
             source: 'synthesized-sentinel',
+            sourceFile: rule.sourceFile?.includes('#')
+              ? rule.sourceFile.split('#')[0]
+              : rule.sourceFile || extOp.rulesFile || extOp.specFile,
             steps: [
               {
                 id: 'exec',

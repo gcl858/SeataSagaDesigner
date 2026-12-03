@@ -2,6 +2,7 @@ import type { SagaGraph } from '../saga/types';
 import { inferInitialContextFromWorkspace } from '../saga/simulationScenarios';
 import { validateProjectContracts } from './contractValidator';
 import { executeEntryApiRequest, type EntryGatewayRequest } from './entryGateway';
+import { analyzeProjectFileLineage } from './fileLineage';
 import { VirtualMockServer } from './mockServer';
 import {
   loadSandboxedMockJsPlugins,
@@ -23,12 +24,14 @@ import type {
   EntryExecutionResponse,
   LoadedOpenApiOperation,
   LoadedProjectBundle,
+  ProjectFileLineageReport,
   ProjectSimConfig,
   ProjectValidationReport,
   ScenarioDefaults,
   ScenarioDefinition,
   ScenarioMatrixSummary,
   ScenarioRunResult,
+  SkippedProjectFile,
   VirtualProjectFile,
 } from './types';
 
@@ -161,6 +164,7 @@ export class ProjectSimulatorSession {
     options?: {
       sourceLabel?: string;
       initialConfig?: Partial<ProjectSimConfig>;
+      skippedFiles?: SkippedProjectFile[];
     }
   ) {
     this.config = {
@@ -169,7 +173,7 @@ export class ProjectSimulatorSession {
       customBeanStubs: { ...(options?.initialConfig?.customBeanStubs ?? {}) },
     };
 
-    this.bundle = loadProjectBundle(files, options?.sourceLabel);
+    this.bundle = loadProjectBundle(files, options?.sourceLabel, options?.skippedFiles);
     this.effectiveEntryOps =
       this.bundle.internalOps.length > 0
         ? this.bundle.internalOps
@@ -281,6 +285,13 @@ export class ProjectSimulatorSession {
     return this.useDesignerOverrides;
   }
 
+  getDesignerOverriddenMachineNames(): string[] {
+    if (!this.useDesignerOverrides) return [];
+    return Object.keys(this.bundle.machineGraphs).filter((name) =>
+      Boolean(this.designerGraphOverrides[name])
+    );
+  }
+
   getEffectiveMachineGraph(machineName: string): SagaGraph | undefined {
     if (this.useDesignerOverrides && this.designerGraphOverrides[machineName]) {
       return this.designerGraphOverrides[machineName];
@@ -359,6 +370,20 @@ export class ProjectSimulatorSession {
       this.services,
       this.config.customBeanStubs
     );
+  }
+
+  getFileLineageReport(validationReport?: ProjectValidationReport): ProjectFileLineageReport {
+    return analyzeProjectFileLineage({
+      bundle: this.bundle,
+      effectiveEntryOps: this.effectiveEntryOps,
+      effectiveMachineGraphs: this.getEffectiveMachineGraphs(),
+      designerSyncEnabled: this.useDesignerOverrides,
+      designerOverriddenMachines: this.getDesignerOverriddenMachineNames(),
+      scenarios: this.scenarios,
+      config: this.config,
+      pluginLoadResult: this.pluginLoadResult,
+      validationReport,
+    });
   }
 
   resetSessionState(): void {

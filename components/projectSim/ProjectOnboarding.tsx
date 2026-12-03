@@ -21,14 +21,18 @@ import {
   readProjectFilesFromDataTransfer,
   readProjectFilesFromFileList,
 } from '@/lib/projectSim/browserFileLoader';
-import type { VirtualProjectFile } from '@/lib/projectSim/types';
+import type { SkippedProjectFile, VirtualProjectFile } from '@/lib/projectSim/types';
 
 interface ProjectOnboardingProps {
   locale: Locale;
   examples: BuiltinExampleSummary[];
   loadingExampleId: string | null;
   errorMessage: string | null;
-  onLoadProjectFiles: (label: string, files: VirtualProjectFile[]) => void;
+  onLoadProjectFiles: (
+    label: string,
+    files: VirtualProjectFile[],
+    skippedFiles?: SkippedProjectFile[]
+  ) => void;
   onLoadBuiltinExample: (exampleId: string) => void;
 }
 
@@ -54,7 +58,7 @@ export default function ProjectOnboarding({
       try {
         const picked = await pickDirectoryWithFsAccess();
         if (picked && picked.files.length > 0) {
-          onLoadProjectFiles(picked.label, picked.files);
+          onLoadProjectFiles(picked.label, picked.files, picked.skippedFiles);
         } else if (picked && picked.files.length === 0) {
           setLocalError(
             isZh
@@ -87,7 +91,7 @@ export default function ProjectOnboarding({
             : 'No valid project specification files detected.'
         );
       } else {
-        onLoadProjectFiles(result.label, result.files);
+        onLoadProjectFiles(result.label, result.files, result.skippedFiles);
       }
     } catch (err) {
       setLocalError(err instanceof Error ? err.message : String(err));
@@ -110,7 +114,7 @@ export default function ProjectOnboarding({
             : 'No OpenAPI / Saga files found in dropped item.'
         );
       } else {
-        onLoadProjectFiles(result.label, result.files);
+        onLoadProjectFiles(result.label, result.files, result.skippedFiles);
       }
     } catch (err) {
       setLocalError(err instanceof Error ? err.message : String(err));

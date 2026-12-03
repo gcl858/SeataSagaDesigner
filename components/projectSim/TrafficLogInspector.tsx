@@ -22,6 +22,7 @@ import {
 import type { Locale } from '@/lib/saga/i18n';
 import { buildCurlSnippet } from '@/lib/projectSim/mockServer';
 import type { TrafficLogEntry } from '@/lib/projectSim/types';
+import DataSourceChip from './DataSourceChip';
 
 export function formatLogTimeShort(iso: string): string {
   const d = new Date(iso);
@@ -99,6 +100,9 @@ interface TrafficLogInspectorProps {
   locale: Locale;
   maskPii: boolean;
   canOpenInTester: boolean;
+  sourceSpecFile?: string;
+  sourceRuleFile?: string;
+  onInspectSourceFile?: (filePath: string) => void;
   onSelectPrev: () => void;
   onSelectNext: () => void;
   onOpenInTester?: (log: TrafficLogEntry) => void;
@@ -112,6 +116,9 @@ export default function TrafficLogInspector({
   locale,
   maskPii,
   canOpenInTester,
+  sourceSpecFile,
+  sourceRuleFile,
+  onInspectSourceFile,
   onSelectPrev,
   onSelectNext,
   onOpenInTester,
@@ -418,6 +425,24 @@ export default function TrafficLogInspector({
             <span className="text-slate-400 truncate max-w-[180px]" title={log.executionId}>
               exec: {log.executionId}
             </span>
+          )}
+          {sourceSpecFile && (
+            <DataSourceChip
+              locale={locale}
+              prefix="Spec"
+              path={sourceSpecFile}
+              compact
+              onInspectFile={onInspectSourceFile}
+            />
+          )}
+          {sourceRuleFile && (
+            <DataSourceChip
+              locale={locale}
+              prefix={isZh ? '規則' : 'Rule'}
+              path={sourceRuleFile}
+              compact
+              onInspectFile={onInspectSourceFile}
+            />
           )}
           {maskPii && (
             <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 ml-auto">

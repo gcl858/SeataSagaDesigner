@@ -1,6 +1,6 @@
 import { extractZipArchive } from '@/lib/saga/zipBuilder';
 import { withBasePath } from '@/lib/basePath';
-import type { VirtualProjectFile } from './types';
+import type { SkippedProjectFile, VirtualProjectFile } from './types';
 
 const ALLOWED_EXTENSIONS = new Set([
   '.yaml',
@@ -116,29 +116,36 @@ export async function fetchBuiltinProjectExample(
  */
 export async function readProjectFilesFromFileList(
   fileList: File[]
-): Promise<{ label: string; files: VirtualProjectFile[] }> {
+): Promise<{ label: string; files: VirtualProjectFile[]; skippedFiles: SkippedProjectFile[] }> {
   if (fileList.length === 1 && fileList[0].name.toLowerCase().endsWith('.zip')) {
     const zipFile = fileList[0];
     const buffer = await zipFile.arrayBuffer();
     const extracted = await extractZipArchive(new Uint8Array(buffer));
     const files: VirtualProjectFile[] = [];
+    const skippedFiles: SkippedProjectFile[] = [];
     for (const entry of extracted) {
-      if (files.length >= MAX_PROJECT_FILES) break;
-      if (!isAllowedTextFile(entry.path)) continue;
+      if (files.length >= MAX_PROJECT_FILES) {
+        skippedFiles.push({ path: entry.path, reason: 'file-limit' });
+        continue;
+      }
+      if (!isAllowedTextFile(entry.path)) {
+        skippedFiles.push({ path: entry.path, reason: 'unsupported-extension' });
+        continue;
+      }
       files.push({ path: entry.path, content: entry.content });
     }
     return {
       label: zipFile.name.replace(/\.zip$/i, ''),
       files,
+      skippedFiles,
     };
   }
 
   const files: VirtualProjectFile[] = [];
+  const skippedFiles: SkippedProjectFile[] = [];
   let rootLabel = 'local-project';
 
   for (const file of fileList) {
-    if (files.length >= MAX_PROJECT_FILES) break;
-    if (file.size > MAX_FILE_BYTES) continue;
     const relPath =
       ((file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name).replace(
         /\\/g,
@@ -147,7 +154,18 @@ export async function readProjectFilesFromFileList(
     if (relPath.split('/').some((seg) => seg.startsWith('.') || seg === 'node_modules')) {
       continue;
     }
-    if (!isAllowedTextFile(relPath)) continue;
+    if (files.length >= MAX_PROJECT_FILES) {
+      skippedFiles.push({ path: relPath, reason: 'file-limit' });
+      continue;
+    }
+    if (file.size > MAX_FILE_BYTES) {
+      skippedFiles.push({ path: relPath, reason: 'too-large' });
+      continue;
+    }
+    if (!isAllowedTextFile(relPath)) {
+      skippedFiles.push({ path: relPath, reason: 'unsupported-extension' });
+      continue;
+    }
     if (rootLabel === 'local-project' && relPath.includes('/')) {
       rootLabel = relPath.split('/')[0];
     }
@@ -155,7 +173,7 @@ export async function readProjectFilesFromFileList(
     files.push({ path: relPath, content });
   }
 
-  return { label: rootLabel, files };
+  return { label: rootLabel, files, skippedFiles };
 }
 
 /**
@@ -165,6 +183,7 @@ export async function readProjectFilesFromFileList(
 export async function pickDirectoryWithFsAccess(): Promise<{
   label: string;
   files: VirtualProjectFile[];
+  skippedFiles: SkippedProjectFile[];
 } | null> {
   if (typeof window === 'undefined' || !('showDirectoryPicker' in window)) {
     return null;
@@ -178,16 +197,26 @@ export async function pickDirectoryWithFsAccess(): Promise<{
     ).showDirectoryPicker({ mode: 'read' });
 
     const files: VirtualProjectFile[] = [];
+    const skippedFiles: SkippedProjectFile[] = [];
     const walk = async (handle: any, prefix: string) => {
       for await (const [name, entry] of handle.entries()) {
-        if (files.length >= MAX_PROJECT_FILES) return;
         if (name.startsWith('.') || name === 'node_modules') continue;
         const rel = prefix ? `${prefix}/${name}` : name;
         if (entry.kind === 'directory') {
           await walk(entry, rel);
-        } else if (entry.kind === 'file' && isAllowedTextFile(rel)) {
+        } else if (entry.kind === 'file') {
+          if (files.length >= MAX_PROJECT_FILES) {
+            skippedFiles.push({ path: rel, reason: 'file-limit' });
+            continue;
+          }
+          if (!isAllowedTextFile(rel)) {
+            skippedFiles.push({ path: rel, reason: 'unsupported-extension' });
+            continue;
+          }
           const f: File = await entry.getFile();
-          if (f.size <= MAX_FILE_BYTES) {
+          if (f.size > MAX_FILE_BYTES) {
+            skippedFiles.push({ path: rel, reason: 'too-large' });
+          } else {
             files.push({ path: rel, content: await f.text() });
           }
         }
@@ -195,7 +224,7 @@ export async function pickDirectoryWithFsAccess(): Promise<{
     };
 
     await walk(dirHandle, '');
-    return { label: String(dirHandle.name || 'local-project'), files };
+    return { label: String(dirHandle.name || 'local-project'), files, skippedFiles };
   } catch (err: any) {
     if (err?.name === 'AbortError') return null;
     throw err;
@@ -207,7 +236,7 @@ export async function pickDirectoryWithFsAccess(): Promise<{
  */
 export async function readProjectFilesFromDataTransfer(
   dataTransfer: DataTransfer
-): Promise<{ label: string; files: VirtualProjectFile[] }> {
+): Promise<{ label: string; files: VirtualProjectFile[]; skippedFiles: SkippedProjectFile[] }> {
   const items = Array.from(dataTransfer.items ?? []);
   const entries = items
     .map((item) =>
@@ -221,6 +250,7 @@ export async function readProjectFilesFromDataTransfer(
   }
 
   const files: VirtualProjectFile[] = [];
+  const skippedFiles: SkippedProjectFile[] = [];
   let label = entries.find((e) => e.isDirectory)?.name || 'dropped-project';
 
   const readFileEntry = (fileEntry: FileSystemFileEntry): Promise<File> =>
@@ -230,7 +260,6 @@ export async function readProjectFilesFromDataTransfer(
     new Promise((resolve, reject) => reader.readEntries(resolve, reject));
 
   const walkEntry = async (entry: FileSystemEntry, prefix: string) => {
-    if (files.length >= MAX_PROJECT_FILES) return;
     if (entry.name.startsWith('.') || entry.name === 'node_modules') return;
     const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
     if (entry.isDirectory) {
@@ -242,9 +271,19 @@ export async function readProjectFilesFromDataTransfer(
           await walkEntry(child, rel);
         }
       }
-    } else if (entry.isFile && isAllowedTextFile(rel)) {
+    } else if (entry.isFile) {
+      if (files.length >= MAX_PROJECT_FILES) {
+        skippedFiles.push({ path: rel, reason: 'file-limit' });
+        return;
+      }
+      if (!isAllowedTextFile(rel)) {
+        skippedFiles.push({ path: rel, reason: 'unsupported-extension' });
+        return;
+      }
       const file = await readFileEntry(entry as FileSystemFileEntry);
-      if (file.size <= MAX_FILE_BYTES) {
+      if (file.size > MAX_FILE_BYTES) {
+        skippedFiles.push({ path: rel, reason: 'too-large' });
+      } else {
         files.push({ path: rel, content: await file.text() });
       }
     }
@@ -254,5 +293,5 @@ export async function readProjectFilesFromDataTransfer(
     await walkEntry(entry, '');
   }
 
-  return { label, files };
+  return { label, files, skippedFiles };
 }

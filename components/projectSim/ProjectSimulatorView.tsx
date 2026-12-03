@@ -30,10 +30,13 @@ import {
 } from '@/lib/projectSim/browserFileLoader';
 import type {
   EntryExecutionResponse,
+  FileUsageJumpAction,
   LiveServerStatusSnapshot,
+  SkippedProjectFile,
   ValidationMode,
   VirtualProjectFile,
 } from '@/lib/projectSim/types';
+import DataSourceChip from './DataSourceChip';
 import ProjectOnboarding from './ProjectOnboarding';
 import EntryApiFlowWorkspace from './EntryApiFlowWorkspace';
 import ExternalMockServerPanel from './ExternalMockServerPanel';
@@ -75,6 +78,15 @@ export default function ProjectSimulatorView({
   const [focusedMockOp, setFocusedMockOp] = useState<{
     opId: string;
     ruleIndex?: number | null;
+  } | null>(null);
+  const [focusedValidatorFile, setFocusedValidatorFile] = useState<{
+    path: string;
+    nonce: number;
+  } | null>(null);
+  const [focusedEntryTarget, setFocusedEntryTarget] = useState<{
+    opId?: string;
+    machineName?: string;
+    nonce: number;
   } | null>(null);
 
   // Native <dialog> refs for Runtime Settings & Live HTTP Servers
@@ -300,18 +312,46 @@ export default function ProjectSimulatorView({
     }
   };
 
-  const initializeSessionFromFiles = (label: string, files: VirtualProjectFile[]) => {
+  const handleInspectSourceFile = useCallback((filePath: string) => {
+    const clean = filePath.includes('#') ? filePath.split('#')[0] : filePath;
+    setFocusedValidatorFile((prev) => ({ path: clean, nonce: (prev?.nonce ?? 0) + 1 }));
+    setActiveTab('validator');
+  }, []);
+
+  const handleNavigateToUsage = useCallback((action: FileUsageJumpAction) => {
+    if (action.tab === 'api-flow' && (action.opId || action.machineName)) {
+      setFocusedEntryTarget((prev) => ({
+        opId: action.opId,
+        machineName: action.machineName,
+        nonce: (prev?.nonce ?? 0) + 1,
+      }));
+    } else if (action.tab === 'mocks' && action.opId) {
+      setFocusedMockOp({ opId: action.opId });
+    }
+    setActiveTab(action.tab);
+  }, []);
+
+  const initializeSessionFromFiles = (
+    label: string,
+    files: VirtualProjectFile[],
+    skippedFiles?: SkippedProjectFile[]
+  ) => {
     try {
       setLoadError(null);
       if (liveStatus?.running) {
         void stopLiveServersSilently();
       }
-      const nextSession = new ProjectSimulatorSession(files, { sourceLabel: label });
+      const nextSession = new ProjectSimulatorSession(files, {
+        sourceLabel: label,
+        skippedFiles,
+      });
       nextSession.setDesignerSync(syncWithDesigner, designerRegistry);
       setSession(nextSession);
       setActiveExecution(null);
       setActiveSimResult(null);
       setFocusedMockOp(null);
+      setFocusedValidatorFile(null);
+      setFocusedEntryTarget(null);
       setLatestExternalExecution(null);
       setPortOverrides({});
       setLiveError(null);
@@ -346,7 +386,7 @@ export default function ProjectSimulatorView({
       try {
         const picked = await pickDirectoryWithFsAccess();
         if (picked && picked.files.length > 0) {
-          initializeSessionFromFiles(picked.label, picked.files);
+          initializeSessionFromFiles(picked.label, picked.files, picked.skippedFiles);
         }
       } catch (err) {
         setLoadError(err instanceof Error ? err.message : String(err));
@@ -362,7 +402,7 @@ export default function ProjectSimulatorView({
     if (fileList.length === 0) return;
     const res = await readProjectFilesFromFileList(fileList);
     if (res.files.length > 0) {
-      initializeSessionFromFiles(res.label, res.files);
+      initializeSessionFromFiles(res.label, res.files, res.skippedFiles);
     }
   };
 
@@ -559,6 +599,27 @@ export default function ProjectSimulatorView({
             >
               v{session.bundle.feature.version}
             </span>
+            {session.bundle.feature.featureYamlPath ? (
+              <DataSourceChip
+                locale={locale}
+                path={session.bundle.feature.featureYamlPath}
+                compact
+                onInspectFile={handleInspectSourceFile}
+                className="hidden 2xl:inline-flex"
+              />
+            ) : (
+              <DataSourceChip
+                locale={locale}
+                kind="synthetic"
+                label={isZh ? '無 feature.yaml' : 'Auto-inferred'}
+                detail={
+                  isZh
+                    ? '資料夾未含 feature.yaml，專案資訊由目錄自動推導'
+                    : 'No feature.yaml; project metadata inferred automatically'
+                }
+                className="hidden 2xl:inline-flex"
+              />
+            )}
           </div>
 
           <button
@@ -793,6 +854,9 @@ export default function ProjectSimulatorView({
             activeExecution={activeExecution}
             activeSimResult={activeSimResult}
             livePortMap={livePortMap}
+            focusedOpId={focusedEntryTarget?.opId}
+            focusedMachineName={focusedEntryTarget?.machineName}
+            focusedTargetNonce={focusedEntryTarget?.nonce}
             onExecutionComplete={(res) => {
               setActiveExecution(res);
               if (res.simulationResult) setActiveSimResult(res.simulationResult);
@@ -801,6 +865,7 @@ export default function ProjectSimulatorView({
               setFocusedMockOp({ opId, ruleIndex });
               setActiveTab('mocks');
             }}
+            onInspectSourceFile={handleInspectSourceFile}
             onStateMutated={bumpState}
           />
         )}
@@ -813,6 +878,7 @@ export default function ProjectSimulatorView({
             focusedOpId={focusedMockOp?.opId}
             focusedRuleIndex={focusedMockOp?.ruleIndex}
             livePortMap={livePortMap}
+            onInspectSourceFile={handleInspectSourceFile}
             onStateMutated={bumpState}
           />
         )}
@@ -826,6 +892,7 @@ export default function ProjectSimulatorView({
               if (exec.simulationResult) setActiveSimResult(exec.simulationResult);
               setActiveTab('api-flow');
             }}
+            onInspectSourceFile={handleInspectSourceFile}
             onStateMutated={bumpState}
           />
         )}
@@ -838,6 +905,7 @@ export default function ProjectSimulatorView({
               setActiveSimResult(sim);
               setActiveTab('api-flow');
             }}
+            onInspectSourceFile={handleInspectSourceFile}
             onStateMutated={bumpState}
           />
         )}
@@ -847,6 +915,9 @@ export default function ProjectSimulatorView({
             session={session}
             report={validationReport}
             locale={locale}
+            focusedFilePath={focusedValidatorFile?.path}
+            focusedFileNonce={focusedValidatorFile?.nonce}
+            onNavigateToUsage={handleNavigateToUsage}
             onStateMutated={bumpState}
           />
         )}
@@ -879,6 +950,10 @@ export default function ProjectSimulatorView({
           setActiveExecution(exec);
           if (exec.simulationResult) setActiveSimResult(exec.simulationResult);
           setActiveTab('api-flow');
+        }}
+        onInspectSourceFile={(filePath) => {
+          liveServerDialogRef.current?.close();
+          handleInspectSourceFile(filePath);
         }}
       />
 
@@ -977,6 +1052,25 @@ export default function ProjectSimulatorView({
                   : 'Enable sandboxed feature mock bean plugins (services/*.mock.js)'}
               </span>
             </label>
+            <div className="pl-6 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
+              {session.bundle.mockPluginFiles.length > 0 ? (
+                session.bundle.mockPluginFiles.map((pf) => (
+                  <DataSourceChip
+                    key={pf.file}
+                    locale={locale}
+                    path={pf.file}
+                    onInspectFile={(p) => {
+                      settingsDialogRef.current?.close();
+                      handleInspectSourceFile(p);
+                    }}
+                  />
+                ))
+              ) : (
+                <span className="italic text-[10px]">
+                  {isZh ? '此專案未偵測到 services/*.mock.js 插件檔' : 'No services/*.mock.js files detected in this project'}
+                </span>
+              )}
+            </div>
           </div>
         </div>
 

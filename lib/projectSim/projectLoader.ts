@@ -13,6 +13,7 @@ import type {
   ReconciliationHostProfile,
   ReconciliationProfile,
   RuleIncludeError,
+  SkippedProjectFile,
   SpecParseError,
   VirtualProjectFile,
 } from './types';
@@ -166,12 +167,14 @@ function loadOperationRules(
   rules: MockRule[];
   rulesFile?: string;
   rulesFiles: string[];
+  ruleDiscoveryMode: 'explicit-include' | 'convention' | 'inline' | 'none';
   ruleIncludeRefs: string[];
   ruleIncludeErrors: RuleIncludeError[];
 } {
   const rawInclude = operation?.['x-mock-rules-include'];
   const rawMockRules = operation?.['x-mock-rules'];
   const includeList: string[] = [];
+  let discoveredByConvention = false;
   if (typeof rawInclude === 'string' && rawInclude.trim() !== '') {
     includeList.push(rawInclude.trim());
   } else if (Array.isArray(rawInclude)) {
@@ -191,6 +194,7 @@ function loadOperationRules(
         const resolved = resolveVirtualRelativePath(specFile, candidateRel);
         if (resolved && fileMap.has(resolved)) {
           includeList.push(candidateRel);
+          discoveredByConvention = true;
           break;
         }
       }
@@ -274,6 +278,7 @@ function loadOperationRules(
       rules: allRules,
       rulesFile: loadedFiles[0],
       rulesFiles: loadedFiles,
+      ruleDiscoveryMode: discoveredByConvention ? 'convention' : 'explicit-include',
       ruleIncludeRefs: includeList,
       ruleIncludeErrors,
     };
@@ -289,12 +294,13 @@ function loadOperationRules(
     return {
       rules: inline,
       rulesFiles: [],
+      ruleDiscoveryMode: 'inline',
       ruleIncludeRefs: [],
       ruleIncludeErrors,
     };
   }
 
-  return { rules: [], rulesFiles: [], ruleIncludeRefs: [], ruleIncludeErrors };
+  return { rules: [], rulesFiles: [], ruleDiscoveryMode: 'none', ruleIncludeRefs: [], ruleIncludeErrors };
 }
 
 function scanJavaBeanFile(filePath: string, content: string): DiscoveredJavaBean | null {
@@ -389,7 +395,8 @@ function parseReconciliationProfile(filePath: string, content: string): Reconcil
  */
 export function loadProjectBundle(
   rawFiles: VirtualProjectFile[],
-  sourceLabelOverride?: string
+  sourceLabelOverride?: string,
+  skippedFiles?: SkippedProjectFile[]
 ): LoadedProjectBundle {
   const { rootLabel, files } = normalizeProjectFiles(rawFiles);
   const sourceLabel = sourceLabelOverride || rootLabel;
@@ -538,6 +545,7 @@ export function loadProjectBundle(
           specTitle: typeof spec.info?.title === 'string' ? spec.info.title : undefined,
           rulesFile: ruleInfo.rulesFile,
           rulesFiles: ruleInfo.rulesFiles,
+          ruleDiscoveryMode: ruleInfo.ruleDiscoveryMode,
           ruleIncludeRefs: ruleInfo.ruleIncludeRefs,
           ruleIncludeErrors: ruleInfo.ruleIncludeErrors,
           spec,
@@ -635,6 +643,7 @@ export function loadProjectBundle(
       id: machineName,
       role,
       file: entry.filename,
+      layoutFile: entry.layoutSource === 'sidecar' ? entry.layoutFilename : undefined,
       content: rawContent,
       format: entry.detectedFormat,
       graph: entry.graph,
@@ -700,6 +709,7 @@ export function loadProjectBundle(
     loadedAt: new Date().toISOString(),
     feature,
     files: [...files].sort((a, b) => a.path.localeCompare(b.path)),
+    skippedFiles: skippedFiles && skippedFiles.length > 0 ? skippedFiles : undefined,
     internalOps,
     externalOps,
     stateLangs,
