@@ -26,6 +26,10 @@ import {
   Loader2,
   Plus,
   Trash2,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Maximize2,
+  Minimize2,
 } from 'lucide-react';
 import type { Locale } from '@/lib/saga/i18n';
 import type { SagaGraph, SimulationResult, SimulationStep } from '@/lib/saga/types';
@@ -180,9 +184,29 @@ export default function EntryApiFlowWorkspace({
   const [copiedResp, setCopiedResp] = useState(false);
   const [isExecuting, setIsExecuting] = useState(false);
 
-  // Left panel resize state
+  // Left panel visibility & resize state
+  const [leftPanelOpen, setLeftPanelOpen] = useState(true);
   const [leftWidth, setLeftWidth] = useState(430);
   const resizingLeftRef = useRef<{ startX: number; startW: number } | null>(null);
+
+  // Fullscreen states: right workspace (canvas + debug dock together) and optional dock-only fullscreen
+  const [workspaceFullscreen, setWorkspaceFullscreen] = useState(false);
+  const [dockFullscreen, setDockFullscreen] = useState(false);
+
+  useEffect(() => {
+    if (!workspaceFullscreen && !dockFullscreen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (dockFullscreen) {
+          setDockFullscreen(false);
+        } else {
+          setWorkspaceFullscreen(false);
+        }
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [workspaceFullscreen, dockFullscreen]);
 
   // Canvas navigation & simulation playback state
   const [navStack, setNavStack] = useState<Array<{ machineName: string; viaNodeName?: string }>>(() =>
@@ -501,7 +525,10 @@ export default function EntryApiFlowWorkspace({
     const onMove = (ev: PointerEvent) => {
       if (!resizingDockRef.current) return;
       const delta = resizingDockRef.current.startY - ev.clientY;
-      setDockHeight(Math.max(150, Math.min(440, resizingDockRef.current.startH + delta)));
+      const maxH = workspaceFullscreen
+        ? Math.max(440, Math.floor(window.innerHeight * 0.75))
+        : 440;
+      setDockHeight(Math.max(150, Math.min(maxH, resizingDockRef.current.startH + delta)));
     };
     const onUp = () => {
       resizingDockRef.current = null;
@@ -554,6 +581,9 @@ export default function EntryApiFlowWorkspace({
   ]);
 
   const handleFocusStepOnCanvas = (step: SimulationStep) => {
+    if (dockFullscreen) {
+      setDockFullscreen(false);
+    }
     const stack = step.callStack.map((f) => ({
       machineName: f.machineName,
       viaNodeName: f.viaNodeName,
@@ -574,22 +604,41 @@ export default function EntryApiFlowWorkspace({
 
   return (
     <div className="flex-1 flex min-h-0 overflow-hidden">
-      {/* LEFT PANE: Entry API Request Studio + Response Card */}
-      <aside
-        style={{ width: leftWidth }}
-        className="shrink-0 h-full bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 flex flex-col overflow-hidden"
-      >
-        {/* Endpoint Picker Header */}
-        <div className="p-3 border-b border-slate-200 dark:border-slate-800 space-y-2.5 shrink-0">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-900 dark:text-slate-100">
-              <Globe className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
-              <span>{isZh ? 'Entry API 入口請求工作台' : 'Entry API Request Studio'}</span>
-            </div>
-            <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400 tabular-nums">
-              {internalOps.length} {isZh ? '端點' : 'endpoints'}
-            </span>
-          </div>
+      {/* LEFT PANE: Entry API Request Studio + Response Card (collapsible) */}
+      {leftPanelOpen && (
+        <>
+          <aside
+            id="entry-api-request-studio"
+            style={{ width: leftWidth }}
+            className="shrink-0 h-full bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 flex flex-col overflow-hidden"
+          >
+            {/* Endpoint Picker Header */}
+            <div className="p-3 border-b border-slate-200 dark:border-slate-800 space-y-2.5 shrink-0">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-900 dark:text-slate-100 min-w-0">
+                  <Globe className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
+                  <span className="truncate">
+                    {isZh ? 'Entry API 入口請求工作台' : 'Entry API Request Studio'}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400 tabular-nums">
+                    {internalOps.length} {isZh ? '端點' : 'endpoints'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setLeftPanelOpen(false)}
+                    data-testid="btn-hide-entry-panel"
+                    aria-controls="entry-api-request-studio"
+                    aria-expanded={true}
+                    aria-label={isZh ? '隱藏入口請求工作台' : 'Hide Entry API Request Studio'}
+                    title={isZh ? '隱藏 Entry API 入口請求工作台' : 'Hide Entry API Request Studio'}
+                    className="p-1 rounded text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                  >
+                    <PanelLeftClose className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
 
           {internalOps.length === 0 ? (
             <div className="p-2.5 rounded-lg bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 text-xs text-amber-800 dark:text-amber-300">
@@ -1190,12 +1239,35 @@ export default function EntryApiFlowWorkspace({
         onPointerDown={handleStartLeftResize}
         className="w-1.5 shrink-0 cursor-col-resize bg-transparent hover:bg-blue-500/40 transition-colors"
       />
+        </>
+      )}
 
-      {/* RIGHT PANE: Live Saga Canvas + Playback Toolbar + Debug Dock */}
-      <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
+      {/* RIGHT PANE: Live Saga Canvas + Playback Toolbar + Debug Dock (supports combined fullscreen) */}
+      <div
+        className={
+          workspaceFullscreen
+            ? 'fixed inset-0 z-50 flex flex-col bg-white dark:bg-slate-950 overflow-hidden'
+            : 'flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden'
+        }
+      >
         {/* Canvas Top Control Strip */}
         <div className="h-10 px-3 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-2 min-w-0 overflow-x-auto">
+            {!leftPanelOpen && !workspaceFullscreen && (
+              <button
+                type="button"
+                onClick={() => setLeftPanelOpen(true)}
+                data-testid="btn-show-entry-panel"
+                aria-controls="entry-api-request-studio"
+                aria-expanded={false}
+                aria-label={isZh ? '顯示入口請求工作台' : 'Show Entry API Request Studio'}
+                title={isZh ? '顯示 Entry API 入口請求工作台' : 'Show Entry API Request Studio'}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 border border-blue-200/80 dark:border-blue-800 hover:bg-blue-100 dark:hover:bg-blue-900/60 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <PanelLeftOpen className="w-3.5 h-3.5" />
+                <span>{isZh ? '請求工作台' : 'Entry API'}</span>
+              </button>
+            )}
             {/* Quick machine tabs */}
             {availableMachineNames.length > 0 && (
               <div className="flex items-center gap-1">
@@ -1325,6 +1397,44 @@ export default function EntryApiFlowWorkspace({
                 <span>{activeSimResult.finalStatus}</span>
               </span>
             )}
+
+            <button
+              type="button"
+              onClick={() => setWorkspaceFullscreen((v) => !v)}
+              data-testid="btn-toggle-workspace-fullscreen"
+              title={
+                workspaceFullscreen
+                  ? isZh
+                    ? '退出全螢幕 (Esc)'
+                    : 'Exit fullscreen (Esc)'
+                  : isZh
+                    ? '畫布與除錯區放大至全螢幕'
+                    : 'Expand canvas & debugger to fullscreen'
+              }
+              aria-label={
+                workspaceFullscreen
+                  ? isZh
+                    ? '退出全螢幕'
+                    : 'Exit fullscreen'
+                  : isZh
+                    ? '畫布與除錯區放大至全螢幕'
+                    : 'Expand canvas & debugger to fullscreen'
+              }
+              className={`inline-flex items-center gap-1 px-1.5 py-1 rounded text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                workspaceFullscreen
+                  ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/60'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              {workspaceFullscreen ? (
+                <>
+                  <Minimize2 className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">{isZh ? '退出全螢幕' : 'Exit'}</span>
+                </>
+              ) : (
+                <Maximize2 className="w-3.5 h-3.5" />
+              )}
+            </button>
           </div>
         </div>
 
@@ -1394,10 +1504,19 @@ export default function EntryApiFlowWorkspace({
           activeStepIndex={activeStepIdx}
           open={dockOpen}
           height={dockHeight}
+          isFullscreen={dockFullscreen}
           locale={locale}
           externalTrafficLogs={activeExecution?.externalTraffic}
           onInspectExternalOp={onInspectExternalOp}
           onToggleOpen={() => setDockOpen((v) => !v)}
+          onToggleFullscreen={() => {
+            if (dockFullscreen) {
+              setDockFullscreen(false);
+            } else {
+              setDockOpen(true);
+              setDockFullscreen(true);
+            }
+          }}
           onStartResize={handleStartDockResize}
           onSelectStep={(idx) => {
             setIsPlaying(false);

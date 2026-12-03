@@ -18,6 +18,8 @@ import {
   CircleDot,
   Globe,
   ExternalLink,
+  Maximize2,
+  Minimize2,
 } from 'lucide-react';
 import {
   SimulationResult,
@@ -33,10 +35,12 @@ interface SimulationDebugDockProps {
   activeStepIndex: number | null;
   open: boolean;
   height: number;
+  isFullscreen?: boolean;
   locale: Locale;
   externalTrafficLogs?: TrafficLogEntry[];
   onInspectExternalOp?: (opId: string, ruleIndex?: number | null) => void;
   onToggleOpen: () => void;
+  onToggleFullscreen?: () => void;
   onStartResize: (e: React.PointerEvent<HTMLDivElement>) => void;
   onSelectStep: (idx: number) => void;
   onStepPrev: () => void;
@@ -72,10 +76,12 @@ export default function SimulationDebugDock({
   activeStepIndex,
   open,
   height,
+  isFullscreen = false,
   locale,
   externalTrafficLogs,
   onInspectExternalOp,
   onToggleOpen,
+  onToggleFullscreen,
   onStartResize,
   onSelectStep,
   onStepPrev,
@@ -125,15 +131,20 @@ export default function SimulationDebugDock({
   }, [activeStep, contextSearch]);
 
   const isZh = locale === 'zh-TW';
+  const isExpanded = open || isFullscreen;
 
   return (
     <section
       aria-label={isZh ? '模擬除錯檢視器' : 'Simulation Debugger Dock'}
-      style={open ? { height } : undefined}
-      className="relative shrink-0 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 flex flex-col select-none"
+      style={!isFullscreen && open ? { height } : undefined}
+      className={
+        isFullscreen
+          ? 'fixed inset-0 z-50 bg-white dark:bg-slate-900 flex flex-col select-none'
+          : 'relative shrink-0 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 flex flex-col select-none'
+      }
     >
-      {/* Top Drag Resize Handle (only when expanded) */}
-      {open && (
+      {/* Top Drag Resize Handle (only when expanded and not fullscreen) */}
+      {open && !isFullscreen && (
         <div
           role="separator"
           aria-orientation="horizontal"
@@ -150,10 +161,10 @@ export default function SimulationDebugDock({
         <div className="flex items-center gap-2.5 min-w-0">
           <button
             type="button"
-            onClick={onToggleOpen}
+            onClick={isFullscreen && onToggleFullscreen ? onToggleFullscreen : onToggleOpen}
             className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:text-blue-700 dark:hover:text-blue-400 transition-colors cursor-pointer whitespace-nowrap shrink-0"
           >
-            {open ? (
+            {isExpanded ? (
               <ChevronDown className="w-3.5 h-3.5" />
             ) : (
               <ChevronUp className="w-3.5 h-3.5" />
@@ -232,7 +243,7 @@ export default function SimulationDebugDock({
             </div>
           )}
 
-          {open && (
+          {isExpanded && (
             <div className="flex items-center gap-0.5 p-0.5 bg-slate-200/70 dark:bg-slate-800 rounded-md">
               {(
                 [
@@ -265,11 +276,51 @@ export default function SimulationDebugDock({
               ))}
             </div>
           )}
+
+          {onToggleFullscreen && (
+            <button
+              type="button"
+              onClick={onToggleFullscreen}
+              data-testid="btn-toggle-dock-fullscreen"
+              title={
+                isFullscreen
+                  ? isZh
+                    ? '退出全螢幕 (Esc)'
+                    : 'Exit fullscreen (Esc)'
+                  : isZh
+                    ? '放大至全螢幕'
+                    : 'Expand to fullscreen'
+              }
+              aria-label={
+                isFullscreen
+                  ? isZh
+                    ? '退出全螢幕'
+                    : 'Exit fullscreen'
+                  : isZh
+                    ? '放大至全螢幕'
+                    : 'Expand to fullscreen'
+              }
+              className={`inline-flex items-center gap-1 px-1.5 py-1 rounded text-[11px] font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                isFullscreen
+                  ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/60'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800'
+              }`}
+            >
+              {isFullscreen ? (
+                <>
+                  <Minimize2 className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">{isZh ? '退出全螢幕' : 'Exit'}</span>
+                </>
+              ) : (
+                <Maximize2 className="w-3.5 h-3.5" />
+              )}
+            </button>
+          )}
         </div>
       </div>
 
       {/* Expanded Body */}
-      {open && (
+      {isExpanded && (
         <div className="flex-1 flex flex-col min-h-0 overflow-hidden select-text">
           {/* Interactive Horizontal Timeline Bar */}
           {steps.length > 0 && (
@@ -633,7 +684,7 @@ export default function SimulationDebugDock({
                       <div className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
                         {isZh ? '解析後 Input 參數' : 'Resolved Input'}
                       </div>
-                      <pre className="p-2 text-[11px] font-mono bg-slate-50 dark:bg-slate-950 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800 rounded-md overflow-x-auto max-h-36">
+                      <pre className={`p-2 text-[11px] font-mono bg-slate-50 dark:bg-slate-950 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800 rounded-md overflow-x-auto ${isFullscreen ? 'max-h-[45vh]' : 'max-h-36'}`}>
                         {activeStep.resolvedInput !== undefined
                           ? formatPrettyJson(activeStep.resolvedInput)
                           : isZh
@@ -645,7 +696,7 @@ export default function SimulationDebugDock({
                       <div className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
                         {isZh ? '任務回傳值 (#root)' : 'Task Return Value (#root)'}
                       </div>
-                      <pre className="p-2 text-[11px] font-mono bg-slate-50 dark:bg-slate-950 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800 rounded-md overflow-x-auto max-h-36">
+                      <pre className={`p-2 text-[11px] font-mono bg-slate-50 dark:bg-slate-950 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800 rounded-md overflow-x-auto ${isFullscreen ? 'max-h-[45vh]' : 'max-h-36'}`}>
                         {activeStep.rawResult !== undefined
                           ? formatPrettyJson(activeStep.rawResult)
                           : isZh
@@ -862,10 +913,10 @@ export default function SimulationDebugDock({
                             </div>
                           </div>
                           <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-                            <pre className="p-1.5 rounded bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-[10px] font-mono overflow-x-auto max-h-24">
+                            <pre className={`p-1.5 rounded bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-[10px] font-mono overflow-x-auto ${isFullscreen ? 'max-h-[40vh]' : 'max-h-24'}`}>
                               {formatPrettyJson(log.requestBody)}
                             </pre>
-                            <pre className="p-1.5 rounded bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-[10px] font-mono overflow-x-auto max-h-24">
+                            <pre className={`p-1.5 rounded bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-[10px] font-mono overflow-x-auto ${isFullscreen ? 'max-h-[40vh]' : 'max-h-24'}`}>
                               {formatPrettyJson(log.responseBody)}
                             </pre>
                           </div>
