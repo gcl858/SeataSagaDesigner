@@ -577,3 +577,79 @@ export interface ReconciliationRow {
   hasExceptionCase: boolean;
   timestamp: string;
 }
+
+// ---- Spec-Driven Live Local HTTP Servers ----
+
+export type LiveListenerRole = 'entry' | 'host' | 'mixed';
+export type LiveListenerState = 'STOPPED' | 'LISTENING' | 'PORT_IN_USE' | 'ERROR';
+
+export interface LiveRouteSpec {
+  id: string;
+  kind: 'entry' | 'host';
+  opId: string;
+  /** Disambiguated refKey (`specFile#opId`) for host ops or `opId` for entry ops */
+  refKey: string;
+  method: string;
+  /** Normalized full path including OpenAPI server basePath (e.g. `/api/v1/Omni/{creditcardid}/Repayment/Execute`) */
+  fullPath: string;
+  /** Raw OpenAPI path template without basePath */
+  rawPath: string;
+  basePath: string;
+  specFile: string;
+  specTitle?: string;
+  workflowId?: string;
+  queryMode?: string;
+  summary?: string;
+}
+
+export interface PlannedPortListener {
+  /** Port parsed from OpenAPI servers[0].url (or fallback 8080/8091) */
+  specPort: number;
+  /** Effective bound port after applying any user portOverrides */
+  port: number;
+  /** Original OpenAPI server URLs mapped to this listener */
+  sourceServerUrls: string[];
+  role: LiveListenerRole;
+  routes: LiveRouteSpec[];
+}
+
+export interface LiveListenerStatus {
+  specPort: number;
+  port: number;
+  host: string;
+  url: string;
+  role: LiveListenerRole;
+  status: LiveListenerState;
+  error?: string;
+  sourceServerUrls: string[];
+  routeCount: number;
+  routes: LiveRouteSpec[];
+}
+
+export interface ProjectStateStoreSnapshot {
+  instances: SagaInstanceRecord[];
+  stepJournals: L3StepJournalEntry[];
+  rejectedRecords: L2RejectedRecord[];
+  locks: BusinessLockEntry[];
+  alerts: OpsAlertRecord[];
+  exceptionCases: ExceptionCaseRecord[];
+}
+
+export interface LiveSessionSyncDelta {
+  syncSeq: number;
+  trafficLogs: TrafficLogEntry[];
+  stateSnapshot: ProjectStateStoreSnapshot;
+  latestEntryExecution?: EntryExecutionResponse;
+}
+
+export interface LiveServerStatusSnapshot {
+  supported: boolean;
+  running: boolean;
+  sessionId: string | null;
+  projectId: string | null;
+  startedAt: string | null;
+  requestCount: number;
+  syncSeq: number;
+  listeners: LiveListenerStatus[];
+  delta?: LiveSessionSyncDelta;
+}

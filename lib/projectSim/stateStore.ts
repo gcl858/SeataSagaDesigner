@@ -6,6 +6,7 @@ import type {
   L2RejectedRecord,
   L3StepJournalEntry,
   OpsAlertRecord,
+  ProjectStateStoreSnapshot,
   ReconciliationProfile,
   ReconciliationRow,
   SagaInstanceRecord,
@@ -559,5 +560,96 @@ export class ProjectStateStore {
       ),
     ];
     return `\uFEFF${lines.join('\r\n')}`;
+  }
+
+  // ---- Live Server Two-Way Sync Helpers ----
+
+  exportSnapshot(): ProjectStateStoreSnapshot {
+    return {
+      instances: structuredClone(this.instances),
+      stepJournals: structuredClone(this.stepJournals),
+      rejectedRecords: structuredClone(this.rejectedRecords),
+      locks: structuredClone([...this.locks.values()]),
+      alerts: structuredClone(this.alerts),
+      exceptionCases: structuredClone(this.exceptionCases),
+    };
+  }
+
+  mergeSnapshot(snapshot: ProjectStateStoreSnapshot): boolean {
+    let changed = false;
+
+    const instIndexById = new Map(this.instances.map((inst, idx) => [inst.id, idx]));
+    for (const incoming of snapshot.instances ?? []) {
+      const idx = instIndexById.get(incoming.id);
+      if (idx === undefined) {
+        this.instances.push(structuredClone(incoming));
+        instIndexById.set(incoming.id, this.instances.length - 1);
+        changed = true;
+      } else {
+        const cur = this.instances[idx];
+        if (
+          cur.status !== incoming.status ||
+          cur.isRunning !== incoming.isRunning ||
+          cur.endedAt !== incoming.endedAt ||
+          cur.compensationStatus !== incoming.compensationStatus
+        ) {
+          this.instances[idx] = structuredClone(incoming);
+          changed = true;
+        }
+      }
+    }
+
+    const stepIds = new Set(this.stepJournals.map((s) => s.id));
+    for (const s of snapshot.stepJournals ?? []) {
+      if (!stepIds.has(s.id)) {
+        this.stepJournals.push(structuredClone(s));
+        stepIds.add(s.id);
+        changed = true;
+      }
+    }
+
+    const rejIds = new Set(this.rejectedRecords.map((r) => r.id));
+    for (const r of snapshot.rejectedRecords ?? []) {
+      if (!rejIds.has(r.id)) {
+        this.rejectedRecords.push(structuredClone(r));
+        rejIds.add(r.id);
+        changed = true;
+      }
+    }
+
+    for (const lk of snapshot.locks ?? []) {
+      const prev = this.locks.get(lk.key);
+      if (!prev || prev.status !== lk.status || prev.updatedAt !== lk.updatedAt) {
+        this.locks.set(lk.key, structuredClone(lk));
+        changed = true;
+      }
+    }
+
+    const alertIds = new Set(this.alerts.map((a) => a.id));
+    for (const a of snapshot.alerts ?? []) {
+      if (!alertIds.has(a.id)) {
+        this.alerts.push(structuredClone(a));
+        alertIds.add(a.id);
+        changed = true;
+      }
+    }
+
+    const caseIdxById = new Map(this.exceptionCases.map((c, idx) => [c.id, idx]));
+    for (const c of snapshot.exceptionCases ?? []) {
+      const idx = caseIdxById.get(c.id);
+      if (idx === undefined) {
+        this.exceptionCases.push(structuredClone(c));
+        caseIdxById.set(c.id, this.exceptionCases.length - 1);
+        changed = true;
+      } else if (
+        this.exceptionCases[idx].status !== c.status ||
+        this.exceptionCases[idx].updatedAt !== c.updatedAt
+      ) {
+        this.exceptionCases[idx] = structuredClone(c);
+        changed = true;
+      }
+    }
+
+    return changed;
   }
 }

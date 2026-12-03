@@ -29,6 +29,11 @@ import {
   extractOperationFieldDescriptors,
 } from '@/lib/projectSim/openApiValidator';
 import { buildCurlSnippet } from '@/lib/projectSim/mockServer';
+import {
+  DEFAULT_LIVE_HOST_PORT,
+  joinOpenApiPath,
+  parseOperationServerTarget,
+} from '@/lib/projectSim/liveServerPlanner';
 import { resolveOperationPath } from '@/lib/projectSim/entryGateway';
 import type {
   ChaosOverrideMode,
@@ -43,6 +48,7 @@ interface ExternalMockServerPanelProps {
   locale: Locale;
   focusedOpId?: string | null;
   focusedRuleIndex?: number | null;
+  livePortMap?: Record<number, number>;
   onStateMutated: () => void;
 }
 
@@ -80,6 +86,7 @@ export default function ExternalMockServerPanel({
   locale,
   focusedOpId,
   focusedRuleIndex,
+  livePortMap,
   onStateMutated,
 }: ExternalMockServerPanelProps) {
   const isZh = locale === 'zh-TW';
@@ -911,14 +918,20 @@ export default function ExternalMockServerPanel({
                         } catch {
                           bodyParsed = {};
                         }
-                        const serverBase =
-                          (selectedOp.spec?.servers as Array<{ url?: string }> | undefined)?.[0]?.url?.replace(
-                            /\/+$/,
-                            ''
-                          ) || 'http://localhost:8091';
+                        const target = parseOperationServerTarget(selectedOp, DEFAULT_LIVE_HOST_PORT);
+                        const liveBoundPort = livePortMap?.[target.port];
+                        const serverBase = liveBoundPort
+                          ? `http://localhost:${liveBoundPort}`
+                          : (selectedOp.spec?.servers as Array<{ url?: string }> | undefined)?.[0]?.url?.replace(
+                              /\/+$/,
+                              ''
+                            ) || `http://localhost:${target.port}`;
+                        const fullPath = liveBoundPort
+                          ? joinOpenApiPath(target.basePath, selectedOp.path)
+                          : selectedOp.path;
                         const snippet = buildCurlSnippet('bash', {
                           method: selectedOp.method,
-                          url: `${serverBase}${resolveOperationPath(selectedOp.path, testPathParams, testQueryParams)}`,
+                          url: `${serverBase}${resolveOperationPath(fullPath, testPathParams, testQueryParams)}`,
                           headers: chaosHeader ? { 'X-Mock-Scenario': chaosHeader } : {},
                           body: selectedOp.method === 'GET' ? undefined : bodyParsed,
                         });

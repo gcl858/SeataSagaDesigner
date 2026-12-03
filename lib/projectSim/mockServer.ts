@@ -935,6 +935,44 @@ export class VirtualMockServer {
       adHocResult,
     };
   }
+
+  // ---- Live Server Two-Way Sync Helpers ----
+
+  exportEditableRulesMap(): Record<string, MockRule[]> {
+    const out: Record<string, MockRule[]> = {};
+    for (const [k, rules] of this.editableRules.entries()) {
+      out[k] = rules.map((r) => structuredClone(r));
+    }
+    return out;
+  }
+
+  importEditableRulesMap(rulesByKey: Record<string, MockRule[]>): void {
+    for (const [key, rules] of Object.entries(rulesByKey)) {
+      if (Array.isArray(rules)) {
+        this.setRulesForOp(key, rules);
+      }
+    }
+  }
+
+  mergeExternalTrafficLogs(entries: TrafficLogEntry[]): number {
+    if (!Array.isArray(entries) || entries.length === 0) return 0;
+    const existingIds = new Set(this.logs.map((l) => l.id));
+    let added = 0;
+    // Incoming logs are newest-first; merge new ones and sort newest-first by timestamp
+    for (const entry of entries) {
+      if (!entry?.id || existingIds.has(entry.id)) continue;
+      this.logs.push(structuredClone(entry));
+      existingIds.add(entry.id);
+      added += 1;
+    }
+    if (added > 0) {
+      this.logs.sort((a, b) => b.timestamp.localeCompare(a.timestamp));
+      if (this.logs.length > this.maxLogs) {
+        this.logs.length = this.maxLogs;
+      }
+    }
+    return added;
+  }
 }
 
 export function buildCurlSnippet(

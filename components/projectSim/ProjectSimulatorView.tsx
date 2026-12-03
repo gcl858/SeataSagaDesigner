@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   FolderOpen,
   RotateCcw,
@@ -14,10 +14,13 @@ import {
   ArrowUpRight,
   X,
   Sparkles,
+  Radio,
 } from 'lucide-react';
 import type { Locale } from '@/lib/saga/i18n';
 import type { SagaGraph, SimulationResult } from '@/lib/saga/types';
+import { withBasePath } from '@/lib/basePath';
 import { ProjectSimulatorSession } from '@/lib/projectSim/projectSession';
+import { planLiveServerListeners } from '@/lib/projectSim/liveServerPlanner';
 import {
   fetchBuiltinProjectExample,
   listBuiltinProjectExamples,
@@ -27,6 +30,7 @@ import {
 } from '@/lib/projectSim/browserFileLoader';
 import type {
   EntryExecutionResponse,
+  LiveServerStatusSnapshot,
   ValidationMode,
   VirtualProjectFile,
 } from '@/lib/projectSim/types';
@@ -36,6 +40,9 @@ import ExternalMockServerPanel from './ExternalMockServerPanel';
 import ProjectScenariosPanel from './ProjectScenariosPanel';
 import ProjectAuditPanel from './ProjectAuditPanel';
 import ProjectValidatorPanel from './ProjectValidatorPanel';
+import LiveServerControlDialog from './LiveServerControlDialog';
+
+const IS_STATIC_EXPORT = process.env.NEXT_PUBLIC_IS_STATIC_EXPORT === 'true';
 
 export type ProjectSimTab = 'api-flow' | 'mocks' | 'scenarios' | 'audit' | 'validator';
 
@@ -70,11 +77,22 @@ export default function ProjectSimulatorView({
     ruleIndex?: number | null;
   } | null>(null);
 
-  // Native <dialog> for Runtime Settings
+  // Native <dialog> refs for Runtime Settings & Live HTTP Servers
   const settingsDialogRef = useRef<HTMLDialogElement>(null);
+  const liveServerDialogRef = useRef<HTMLDialogElement>(null);
   const settingsHeadingId = useId();
   const folderFallbackRef = useRef<HTMLInputElement>(null);
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+
+  // Live Local HTTP Server state (Opt-in, disabled automatically in static export / unsupported runtimes)
+  const [liveServerSupported, setLiveServerSupported] = useState<boolean>(false);
+  const [liveStatus, setLiveStatus] = useState<LiveServerStatusSnapshot | null>(null);
+  const [liveBusy, setLiveBusy] = useState(false);
+  const [liveError, setLiveError] = useState<string | null>(null);
+  const [portOverrides, setPortOverrides] = useState<Record<number, number>>({});
+  const [latestExternalExecution, setLatestExternalExecution] =
+    useState<EntryExecutionResponse | null>(null);
+  const lastLiveSyncSeqRef = useRef<number>(0);
 
   // Settings form state
   const [cfgValidationMode, setCfgValidationMode] = useState<ValidationMode>('WARN');
@@ -87,11 +105,86 @@ export default function ProjectSimulatorView({
     void listBuiltinProjectExamples().then(setExamples);
   }, []);
 
+  // Capability probe for Node.js Live HTTP Server API (completely skipped on GitHub Pages static export!)
+  useEffect(() => {
+    if (IS_STATIC_EXPORT) return;
+    let cancelled = false;
+    void fetch(withBasePath('/api/project-sim/live-servers'), { cache: 'no-store' })
+      .then(async (res) => {
+        if (!res.ok) return;
+        const data = (await res.json()) as LiveServerStatusSnapshot;
+        if (!cancelled && data?.supported === true) {
+          setLiveServerSupported(true);
+          if (data.running) {
+            setLiveStatus(data);
+            lastLiveSyncSeqRef.current = data.syncSeq;
+          }
+        }
+      })
+      .catch(() => {
+        // Silently stay in pure browser mode
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   // Keep Designer live-sync bridge updated whenever designerRegistry or toggle changes
   useEffect(() => {
     if (!session) return;
     session.setDesignerSync(syncWithDesigner, designerRegistry);
-  }, [session, syncWithDesigner, designerRegistry]);
+    if (liveStatus?.running && liveServerSupported) {
+      void fetch(withBasePath('/api/project-sim/live-servers'), {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          designerSyncEnabled: syncWithDesigner,
+          designerGraphs: designerRegistry,
+        }),
+      }).catch(() => {});
+    }
+  }, [session, syncWithDesigner, designerRegistry, liveStatus?.running, liveServerSupported]);
+
+  // Delta polling when Live HTTP Servers are running so external curl/Postman traffic shows up in UI
+  useEffect(() => {
+    if (!session || !liveServerSupported || !liveStatus?.running) return;
+    let cancelled = false;
+
+    const poll = async () => {
+      if (cancelled || document.visibilityState === 'hidden') return;
+      try {
+        const res = await fetch(
+          withBasePath(`/api/project-sim/live-servers?sinceSeq=${lastLiveSyncSeqRef.current}`),
+          { cache: 'no-store' }
+        );
+        if (!res.ok || cancelled) return;
+        const snap = (await res.json()) as LiveServerStatusSnapshot;
+        if (cancelled) return;
+        setLiveStatus(snap);
+        if (snap.delta && snap.delta.syncSeq > lastLiveSyncSeqRef.current) {
+          lastLiveSyncSeqRef.current = snap.delta.syncSeq;
+          const logsAdded = session.mockServer.mergeExternalTrafficLogs(snap.delta.trafficLogs);
+          const stateChanged = session.stateStore.mergeSnapshot(snap.delta.stateSnapshot);
+          if (snap.delta.latestEntryExecution) {
+            setLatestExternalExecution(snap.delta.latestEntryExecution);
+          }
+          if (logsAdded > 0 || stateChanged) {
+            setRevision((r) => r + 1);
+          }
+        }
+      } catch {
+        // Ignore transient polling errors
+      }
+    };
+
+    const timer = window.setInterval(() => {
+      void poll();
+    }, 1500);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [session, liveServerSupported, liveStatus?.running]);
 
   // Light-dismiss fallback for browsers without native <dialog closedby="any">
   useEffect(() => {
@@ -118,17 +211,110 @@ export default function ProjectSimulatorView({
     };
   }, [session]);
 
-  const bumpState = () => setRevision((r) => r + 1);
+  const syncMutationsToLiveServer = useCallback(
+    (targetSession: ProjectSimulatorSession | null, extra?: { action?: 'reset-state' }) => {
+      if (!targetSession || !liveServerSupported || !liveStatus?.running) return;
+      void fetch(withBasePath('/api/project-sim/live-servers'), {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          config: targetSession.getConfig(),
+          rulesByOp: targetSession.mockServer.exportEditableRulesMap(),
+          chaosOverrides: targetSession.mockServer.listChaosOverrides(),
+          designerSyncEnabled: syncWithDesigner,
+          designerGraphs: designerRegistry,
+          ...(extra ?? {}),
+        }),
+      }).catch(() => {});
+    },
+    [liveServerSupported, liveStatus?.running, syncWithDesigner, designerRegistry]
+  );
+
+  const bumpState = () => {
+    setRevision((r) => r + 1);
+    syncMutationsToLiveServer(session);
+  };
+
+  const stopLiveServersSilently = useCallback(async () => {
+    if (!liveServerSupported) return;
+    try {
+      const res = await fetch(withBasePath('/api/project-sim/live-servers'), {
+        method: 'DELETE',
+      });
+      if (res.ok) {
+        const snap = (await res.json()) as LiveServerStatusSnapshot;
+        setLiveStatus(snap);
+      } else {
+        setLiveStatus(null);
+      }
+    } catch {
+      setLiveStatus(null);
+    }
+    setLatestExternalExecution(null);
+    lastLiveSyncSeqRef.current = 0;
+  }, [liveServerSupported]);
+
+  const handleStartLiveServers = async () => {
+    if (!session || !liveServerSupported || liveBusy) return;
+    setLiveBusy(true);
+    setLiveError(null);
+    try {
+      const res = await fetch(withBasePath('/api/project-sim/live-servers'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          projectId: session.bundle.feature.id,
+          sourceLabel: session.bundle.sourceLabel,
+          files: session.bundle.files,
+          config: session.getConfig(),
+          rulesByOp: session.mockServer.exportEditableRulesMap(),
+          chaosOverrides: session.mockServer.listChaosOverrides(),
+          designerSyncEnabled: syncWithDesigner,
+          designerGraphs: designerRegistry,
+          portOverrides,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setLiveError(data?.message || `HTTP ${res.status}`);
+      } else {
+        const snap = data as LiveServerStatusSnapshot;
+        setLiveStatus(snap);
+        lastLiveSyncSeqRef.current = snap.syncSeq;
+      }
+    } catch (err) {
+      setLiveError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setLiveBusy(false);
+    }
+  };
+
+  const handleStopLiveServers = async () => {
+    if (!liveServerSupported || liveBusy) return;
+    setLiveBusy(true);
+    setLiveError(null);
+    try {
+      await stopLiveServersSilently();
+    } finally {
+      setLiveBusy(false);
+    }
+  };
 
   const initializeSessionFromFiles = (label: string, files: VirtualProjectFile[]) => {
     try {
       setLoadError(null);
+      if (liveStatus?.running) {
+        void stopLiveServersSilently();
+      }
       const nextSession = new ProjectSimulatorSession(files, { sourceLabel: label });
       nextSession.setDesignerSync(syncWithDesigner, designerRegistry);
       setSession(nextSession);
       setActiveExecution(null);
       setActiveSimResult(null);
       setFocusedMockOp(null);
+      setLatestExternalExecution(null);
+      setPortOverrides({});
+      setLiveError(null);
       setActiveTab('api-flow');
       const cfg = nextSession.getConfig();
       setCfgValidationMode(cfg.validationMode);
@@ -136,7 +322,7 @@ export default function ProjectSimulatorView({
       setCfgSuccessCodes(cfg.openApiSuccessCodes.join(', '));
       setCfgRemoteMockUrl(cfg.remoteMockUrl);
       setCfgEnableMockJs(cfg.enableMockJsPlugins);
-      bumpState();
+      setRevision((r) => r + 1);
     } catch (err) {
       setLoadError(err instanceof Error ? err.message : String(err));
     }
@@ -214,6 +400,27 @@ export default function ProjectSimulatorView({
     void revision;
     return session.validateContracts();
   }, [session, revision]);
+
+  const plannedListeners = useMemo(() => {
+    if (!session) return [];
+    return planLiveServerListeners(
+      session.getEffectiveEntryOps(),
+      session.mockServer.getExternalOps(),
+      portOverrides
+    );
+  }, [session, portOverrides]);
+
+  const livePortMap = useMemo(() => {
+    const map: Record<number, number> = {};
+    if (liveStatus?.running) {
+      for (const l of liveStatus.listeners) {
+        if (l.status === 'LISTENING') {
+          map[l.specPort] = l.port;
+        }
+      }
+    }
+    return map;
+  }, [liveStatus]);
 
   if (!session) {
     return (
@@ -366,7 +573,12 @@ export default function ProjectSimulatorView({
 
           <button
             type="button"
-            onClick={() => setSession(null)}
+            onClick={() => {
+              if (liveStatus?.running) {
+                void stopLiveServersSilently();
+              }
+              setSession(null);
+            }}
             title={isZh ? '返回專案啟動頁' : 'Back to project launcher'}
             className="hidden sm:inline-flex items-center px-1.5 py-1 text-[11px] text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 rounded cursor-pointer whitespace-nowrap shrink-0"
           >
@@ -436,8 +648,69 @@ export default function ProjectSimulatorView({
           })}
         </div>
 
-        {/* Right: Designer Sync, Reset State & Settings */}
+        {/* Right: Live HTTP Ports Toggle, Designer Sync, Reset State & Settings */}
         <div className="flex items-center gap-1.5 shrink-0">
+          {(() => {
+            const isLiveRunning = Boolean(liveStatus?.running);
+            const hasConflict = Boolean(
+              liveStatus?.listeners.some(
+                (l) => l.status === 'PORT_IN_USE' || l.status === 'ERROR'
+              )
+            );
+            const activePortsLabel = (liveStatus?.listeners ?? [])
+              .filter((l) => l.status === 'LISTENING')
+              .map((l) => `:${l.port}`)
+              .join(' · ');
+            const plannedPortsLabel = plannedListeners.map((p) => `:${p.port}`).join(' · ');
+
+            return (
+              <button
+                type="button"
+                onClick={() => liveServerDialogRef.current?.showModal()}
+                data-testid="btn-live-http-servers"
+                title={
+                  !liveServerSupported
+                    ? isZh
+                      ? '純靜態模式維持純瀏覽器模擬（於本機執行 npm run dev / start 可開啟真實 Port 供 curl / Postman 實測）'
+                      : 'Static mode uses in-browser simulation (run npm run dev/start locally for real TCP ports)'
+                    : isLiveRunning
+                      ? isZh
+                        ? `本機實機監聽中 (${activePortsLabel}) — 點擊管理或停止`
+                        : `Listening locally (${activePortsLabel}) — click to manage or stop`
+                      : isZh
+                        ? `依 OpenAPI 規格啟停本機 HTTP 監聽（預計 ${plannedPortsLabel}）`
+                        : `Start/stop local HTTP listeners (${plannedPortsLabel})`
+                }
+                className={`inline-flex items-center gap-1.5 px-2 py-1 text-[11px] font-medium rounded-md border transition-colors cursor-pointer whitespace-nowrap ${
+                  !liveServerSupported
+                    ? 'border-slate-200 dark:border-slate-800 text-slate-400 dark:text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800/60'
+                    : hasConflict
+                      ? 'bg-red-50 dark:bg-red-950/50 border-red-300 dark:border-red-800 text-red-700 dark:text-red-300'
+                      : isLiveRunning
+                        ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-300 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300'
+                        : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                }`}
+              >
+                <Radio className={`w-3 h-3 shrink-0 ${isLiveRunning ? 'animate-pulse' : ''}`} />
+                <span className="font-mono">
+                  {!liveServerSupported
+                    ? isZh
+                      ? '瀏覽器模式'
+                      : 'Browser Only'
+                    : hasConflict
+                      ? isZh
+                        ? 'Port 衝突'
+                        : 'Port Conflict'
+                      : isLiveRunning
+                        ? activePortsLabel || (isZh ? '本機監聽中' : 'Live')
+                        : isZh
+                          ? '本機 Port'
+                          : 'Live Ports'}
+                </span>
+              </button>
+            );
+          })()}
+
           <button
             type="button"
             onClick={() => setSyncWithDesigner((v) => !v)}
@@ -483,7 +756,9 @@ export default function ProjectSimulatorView({
               session.resetSessionState();
               setActiveExecution(null);
               setActiveSimResult(null);
-              bumpState();
+              setLatestExternalExecution(null);
+              syncMutationsToLiveServer(session, { action: 'reset-state' });
+              setRevision((r) => r + 1);
             }}
             title={isZh ? '重設所有交易實例、鎖、告警與流量日誌' : 'Reset session state, locks, alerts & logs'}
             data-testid="btn-project-sim-reset"
@@ -517,6 +792,7 @@ export default function ProjectSimulatorView({
             locale={locale}
             activeExecution={activeExecution}
             activeSimResult={activeSimResult}
+            livePortMap={livePortMap}
             onExecutionComplete={(res) => {
               setActiveExecution(res);
               if (res.simulationResult) setActiveSimResult(res.simulationResult);
@@ -536,6 +812,7 @@ export default function ProjectSimulatorView({
             locale={locale}
             focusedOpId={focusedMockOp?.opId}
             focusedRuleIndex={focusedMockOp?.ruleIndex}
+            livePortMap={livePortMap}
             onStateMutated={bumpState}
           />
         )}
@@ -574,6 +851,36 @@ export default function ProjectSimulatorView({
           />
         )}
       </div>
+
+      {/* Live Local HTTP Server Control Dialog */}
+      <LiveServerControlDialog
+        dialogRef={liveServerDialogRef}
+        locale={locale}
+        session={session}
+        supported={liveServerSupported}
+        isStaticExport={IS_STATIC_EXPORT}
+        busy={liveBusy}
+        error={liveError}
+        liveStatus={liveStatus}
+        plannedListeners={plannedListeners}
+        portOverrides={portOverrides}
+        latestExternalExecution={latestExternalExecution}
+        onChangePortOverride={(specPort, nextPort) => {
+          setPortOverrides((prev) => {
+            const copy = { ...prev };
+            if (nextPort === null) delete copy[specPort];
+            else copy[specPort] = nextPort;
+            return copy;
+          });
+        }}
+        onStart={handleStartLiveServers}
+        onStop={handleStopLiveServers}
+        onReplayExecution={(exec) => {
+          setActiveExecution(exec);
+          if (exec.simulationResult) setActiveSimResult(exec.simulationResult);
+          setActiveTab('api-flow');
+        }}
+      />
 
       {/* Native <dialog> for Project Simulator Runtime Settings */}
       <dialog

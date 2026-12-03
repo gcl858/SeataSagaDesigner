@@ -39,6 +39,11 @@ import {
   extractOperationFieldDescriptors,
 } from '@/lib/projectSim/openApiValidator';
 import { buildCurlSnippet } from '@/lib/projectSim/mockServer';
+import {
+  DEFAULT_LIVE_ENTRY_PORT,
+  joinOpenApiPath,
+  parseOperationServerTarget,
+} from '@/lib/projectSim/liveServerPlanner';
 import { resolveOperationPath } from '@/lib/projectSim/entryGateway';
 import { nextScenarioSeq } from '@/lib/projectSim/scenarioRunner';
 import type {
@@ -53,6 +58,7 @@ interface EntryApiFlowWorkspaceProps {
   locale: Locale;
   activeExecution: EntryExecutionResponse | null;
   activeSimResult: SimulationResult | null;
+  livePortMap?: Record<number, number>;
   onExecutionComplete: (res: EntryExecutionResponse) => void;
   onInspectExternalOp: (opId: string, ruleIndex?: number | null) => void;
   onStateMutated: () => void;
@@ -83,6 +89,7 @@ export default function EntryApiFlowWorkspace({
   locale,
   activeExecution,
   activeSimResult,
+  livePortMap,
   onExecutionComplete,
   onInspectExternalOp,
   onStateMutated,
@@ -507,10 +514,18 @@ export default function EntryApiFlowWorkspace({
 
   const curlPreview = useMemo(() => {
     if (!selectedOp) return '';
-    const baseUrl =
-      (selectedOp.spec?.servers as Array<{ url?: string }> | undefined)?.[0]?.url?.replace(/\/+$/, '') ||
-      'http://localhost:8080';
-    const resolved = resolveOperationPath(selectedOp.path, pathParams, queryParams);
+    const target = parseOperationServerTarget(selectedOp, DEFAULT_LIVE_ENTRY_PORT);
+    const liveBoundPort = livePortMap?.[target.port];
+    const baseUrl = liveBoundPort
+      ? `http://localhost:${liveBoundPort}`
+      : (selectedOp.spec?.servers as Array<{ url?: string }> | undefined)?.[0]?.url?.replace(
+          /\/+$/,
+          ''
+        ) || `http://localhost:${target.port}`;
+    const fullPath = liveBoundPort
+      ? joinOpenApiPath(target.basePath, selectedOp.path)
+      : selectedOp.path;
+    const resolved = resolveOperationPath(fullPath, pathParams, queryParams);
     const headers: Record<string, string> = {};
     for (const h of customHeaders) {
       const k = h.key.trim();
@@ -526,7 +541,17 @@ export default function EntryApiFlowWorkspace({
       headers,
       body: selectedOp.method === 'GET' ? undefined : bodyObj,
     });
-  }, [selectedOp, pathParams, queryParams, customHeaders, correlationIdHeader, idempotencyMode, bodyObj, curlShell]);
+  }, [
+    selectedOp,
+    livePortMap,
+    pathParams,
+    queryParams,
+    customHeaders,
+    correlationIdHeader,
+    idempotencyMode,
+    bodyObj,
+    curlShell,
+  ]);
 
   const handleFocusStepOnCanvas = (step: SimulationStep) => {
     const stack = step.callStack.map((f) => ({
