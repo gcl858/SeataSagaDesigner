@@ -21,4 +21,5 @@
 
 ## 測試說明
 
+- [專案模擬功能深度測試說明](./testing/12-project-simulator-deep-test-report.md) — 以 VS Code 內建 Chromium 瀏覽器深度驗證「專案模擬」工作台：涵蓋 Crash 故障注入與 37 個可注入節點、SpringEL Dry-Run AST 求值樹、Chaos 注入、21 個劇本 E2E 斷言矩陣、四眼覆核異常工單、對帳 CSV 匯出、契約診斷、執行設定、本機 HTTP 實機監聽（:8080 / :8091）、損毀儲存復原，共 **86 項斷言全數通過、Console 零錯誤**（附 34 張截圖、對帳 CSV 實樣與可重現的 Playwright 腳本）。
 - [專案模擬功能詳細測試說明](./testing/11-project-simulator-test-report.md) — 以內建瀏覽器自動化驗證「專案模擬」工作台：專案載入、Entry API 執行、Saga 模擬回放、Mock Server 規則與 Chaos 注入、劇本 E2E 斷言矩陣、狀態稽核與對帳、契約診斷、執行設定與設計器雙向連動，共 50 項斷言全數通過（附 18 張截圖與可重現的 Playwright 腳本）。

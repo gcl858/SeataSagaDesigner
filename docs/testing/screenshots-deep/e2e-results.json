@@ -1,0 +1,525 @@
+{
+  "generatedAt": "2026-12-03 10:45:48",
+  "total": 86,
+  "passed": 86,
+  "failed": 0,
+  "consoleErrors": [],
+  "results": [
+    {
+      "area": "T01 啟動頁",
+      "name": "顯示拖曳區與內建範例清單",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "area": "T01 啟動頁",
+      "name": "選取資料夾 / 匯入 ZIP 按鈕可見",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "area": "T01 啟動頁",
+      "name": "列出 5 類可自動探索的專案模組",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "area": "T01 啟動頁",
+      "name": "聲明 100% 瀏覽器端執行、不需額外本機 Port",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "area": "T02 載入範例",
+      "name": "建立工作階段並生成 5 個分頁",
+      "ok": true,
+      "detail": "tabs=5"
+    },
+    {
+      "area": "T02 載入範例",
+      "name": "Ribbon 顯示 feature id 與版本",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "area": "T02 載入範例",
+      "name": "自動探索 Parent + 2 個 Child 狀態機",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "area": "T02 載入範例",
+      "name": "Mock Server badge = 6 個外部 OpenAPI 操作",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "area": "T02 載入範例",
+      "name": "劇本 E2E badge = 21 個情境劇本",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "area": "T02 載入範例",
+      "name": "契約診斷 badge = ✓ (0 錯誤 / 0 警告 / 0 資訊)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "area": "T02b Badge 語意",
+      "name": "每個分頁 title 皆說明 badge 語意",
+      "ok": true,
+      "detail": "2 個 Entry API 端點 · 綁定 omni_cash_transaction | 6 個外部 OpenAPI 操作 | 21 個 E2E 情境劇本 | 0 實例 · 0 待處理 | 0 錯誤 · 0 警告 · 0 資訊"
+    },
+    {
+      "area": "T02b Badge 語意",
+      "name": "aria-label 併入 badge 說明供螢幕閱讀器朗讀",
+      "ok": true,
+      "detail": "API 與流程模擬 — 2 個 Entry API 端點 · 綁定 omni_cash_transaction | Mock Server (6) — 6 個外部 OpenAPI 操作 | 劇本 E2E (21) — 21 個 E2E 情境劇本 | 狀態與稽核 — 0 實例 · 0 待處理 | 契約診斷 (✓) — 0 錯誤 · 0 警告 · 0 資訊"
+    },
+    {
+      "area": "T02b Badge 語意",
+      "name": "無 badge 分頁的 aria-label 不含多餘 (0)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "area": "T02b 版本來源",
+      "name": "Ribbon Feature 版本 tooltip 說明來源檔案",
+      "ok": true,
+      "detail": "v1.0.0: Feature 版本（來自 feature.yaml）；狀態機版本請見各狀態機分頁"
+    },
+    {
+      "area": "T03 API 流程",
+      "name": "提供情境載荷快捷鍵 A1..B2 (10 組)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "area": "T03 API 流程",
+      "name": "顯示 2 個 Entry API 端點",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "area": "T03 API 流程",
+      "name": "表單欄位標示必填星號與正則樣式",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "area": "T03 API 流程",
+      "name": "顯示綁定 workflow 與業務鍵模式",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "area": "T03 API 流程",
+      "name": "端點選擇器可切換 2 個 operation",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "area": "T03 API 流程",
+      "name": "請求載荷可切換至 JSON 檢視且內容為合法 JSON 物件",
+      "ok": true,
+      "detail": "{   \"partyId\": \"A123456789\",   \"branchCode\": \"070\",   \"transactionDate\": \"202608"
+    },
+    {
+      "area": "T03 API 流程",
+      "name": "快捷情境 A1 可帶入情境載荷 (業務鍵與 path 參數)",
+      "ok": true,
+      "detail": "creditcardid=5234567890123456"
+    },
+    {
+      "area": "T03 API 流程",
+      "name": "請求回應 HTTP 200 / SUCCESS",
+      "ok": true,
+      "detail": "HTTP 200"
+    },
+    {
+      "area": "T03 API 流程",
+      "name": "產生模擬軌跡 (除錯時間軸)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "area": "T03 API 流程",
+      "name": "除錯面板提供 Context 差異 / 決策 / 補償分頁",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "area": "T03 API 流程",
+      "name": "畫布高亮執行路徑節點",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "area": "T03 API 流程",
+      "name": "cURL 片段可展開",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "area": "T03b Crash 注入",
+      "name": "進階選項可展開 (標頭 / 冪等模式 / Crash)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "area": "T03b Crash 注入",
+      "name": "Crash 節點選單列出所有可注入節點",
+      "ok": true,
+      "detail": "37 個節點可選"
+    },
+    {
+      "area": "T03b Crash 注入",
+      "name": "選定 Crash 節點後顯示 ⚡ Crash armed 標示",
+      "ok": true,
+      "detail": "omni_cash_transaction :: ValidateInput"
+    },
+    {
+      "area": "T03b Crash 注入",
+      "name": "Crash 注入後請求仍回應並留下崩潰實例",
+      "ok": true,
+      "detail": "omni-cash-transaction v1.0.0 換資料夾 範例庫 API 與流程模擬 Mock Server (6) 劇本 E2E (21) 狀態與稽核 (2) 契約診斷 (✓) 本機 Port 熱套用畫布 畫布編輯 WARN ·"
+    },
+    {
+      "area": "T03b Crash 注入",
+      "name": "稽核頁記錄崩潰實例（待恢復 / Crashed 標記）",
+      "ok": true,
+      "detail": "omni-cash-transaction v1.0.0 換資料夾 範例庫 API 與流程模擬 Mock Server (6) 劇本 E2E (21) 狀態與稽核 (2) 契約診斷 (✓) 本機 Po"
+    },
+    {
+      "area": "T03 API 流程",
+      "name": "可切換至查詢端點 (by-business-key 模式)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "area": "T04 Mock Server",
+      "name": "列出 6 個外部 OpenAPI 操作",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "area": "T04 Mock Server",
+      "name": "顯示 SpringEL 條件規則與 ${...} 樣板回應",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "area": "T04 Mock Server",
+      "name": "提供全域 Chaos 注入 (Global 500 / Delay / Biz Fail)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "area": "T04 Mock Server",
+      "name": "規則鏈顯示 HTTP 狀態碼與編號",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "area": "T04 Mock Server",
+      "name": "端點清單支援關鍵字搜尋篩選",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "area": "T04 Mock Server",
+      "name": "Dry-Run 可執行並輸出規則 AST 求值結果",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "area": "T04 Mock Server",
+      "name": "Dry-Run 標示命中規則與 MATCHED 狀態",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "area": "T04 Mock Server",
+      "name": "「送出測試」可產生即時 Mock 回應",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "area": "T04 Mock Server",
+      "name": "單一端點 Force 500 Chaos 生效並標示於清單",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "area": "T04 Mock Server",
+      "name": "啟用 Global 500 Chaos 後分頁 badge 更新",
+      "ok": true,
+      "detail": "Mock Server (⚡1)"
+    },
+    {
+      "area": "T04 Mock Server",
+      "name": "「清除全部」可移除所有 Chaos 覆寫",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "area": "T05 劇本 E2E",
+      "name": "列出 21 個情境劇本",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "area": "T05 劇本 E2E",
+      "name": "含成功 / 補償 / 失敗 / 冪等 / 查證 等情境分類",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "area": "T05 劇本 E2E",
+      "name": "提供情境標籤過濾 (All / #curl / #e2e / #preset / #smoke)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "area": "T05 劇本 E2E",
+      "name": "可執行單一劇本 A1 並顯示 PASS 結果",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "area": "T05 劇本 E2E",
+      "name": "A3 補償情境可執行並顯示 ROLLED_BACK",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "area": "T05 劇本 E2E",
+      "name": "全部執行後產生斷言矩陣摘要",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "area": "T05 劇本 E2E",
+      "name": "矩陣顯示 PASS/FAIL 計數與節點/分支覆蓋率",
+      "ok": true,
+      "detail": "驗證結果 21 PASS/0 FAIL 節點覆蓋率 51/55 (93%) 分支覆蓋與耗時 27/32 · 88ms"
+    },
+    {
+      "area": "T06 狀態與稽核",
+      "name": "顯示 6 項 KPI 儀表板",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "area": "T06 狀態與稽核",
+      "name": "顯示交易實例清單與最終狀態",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "area": "T06 狀態與稽核",
+      "name": "顯示多主機對帳視圖 (Reconciliation)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "area": "T06 狀態與稽核",
+      "name": "顯示異常工單四眼覆核 (Maker-Checker)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "area": "T06 狀態與稽核",
+      "name": "提供實例狀態過濾 (全部 / SU / FA / UN)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "area": "T06 狀態與稽核",
+      "name": "對帳表含 CORE_ACCOUNT / CREDIT_CARD 主機欄位",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "area": "T06 狀態與稽核",
+      "name": "對帳 CSV 可下載且含 BOM 與欄位表頭",
+      "ok": true,
+      "detail": "businessKey,workflowId,finalStatus,engineStatus,amount,creditcardid,partyId,branchCode,correlationId,CORE_ACCOUNT,CREDIT_CARD,hasCompensation,hasExceptionCase,timestamp"
+    },
+    {
+      "area": "T06 狀態與稽核",
+      "name": "對帳 CSV 含資料列",
+      "ok": true,
+      "detail": "31 列"
+    },
+    {
+      "area": "T06 狀態與稽核",
+      "name": "可展開實例之 L3 Step Journal",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "area": "T07 契約診斷",
+      "name": "顯示驗證報告且 badge = ✓",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "area": "T07 契約診斷",
+      "name": "報告含 ERR/WARN/INFO 三級統計",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "area": "T07 契約診斷",
+      "name": "列出 9 個已註冊服務 Bean",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "area": "T07 契約診斷",
+      "name": "顯示沙箱 Mock Bean 插件載入狀態",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "area": "T07 契約診斷",
+      "name": "列出 23 個已載入專案檔案",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "area": "T07 契約診斷",
+      "name": "跨檔案契約檢查全數通過",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "area": "T07 契約診斷",
+      "name": "可於檔案總管預覽原始專案檔內容",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "area": "T08 執行設定",
+      "name": "設定對話框可開啟",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "area": "T08 執行設定",
+      "name": "含驗證模式 / 成功碼 / Remote URL / PII 遮罩 / Mock Bean 選項",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "area": "T08 執行設定",
+      "name": "預設驗證模式為 WARN",
+      "ok": true,
+      "detail": "WARN"
+    },
+    {
+      "area": "T08 執行設定",
+      "name": "預設成功碼含 100/0/200/201/OK/SUCCESS/0000",
+      "ok": true,
+      "detail": "100, 0, 200, 201, OK, SUCCESS, 0000"
+    },
+    {
+      "area": "T08 執行設定",
+      "name": "Mock Bean 插件預設啟用",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "area": "T08 執行設定",
+      "name": "切換 STRICT 模式後 Ribbon 反映設定",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "area": "T09 重設狀態",
+      "name": "重設後執行總筆數歸零",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "area": "T09 重設狀態",
+      "name": "重設後業務鎖與異常工單皆歸零",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "area": "T09 重設狀態",
+      "name": "重設後對帳資料清空",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "area": "T10 鍵盤導覽",
+      "name": "ArrowRight 切換至下一分頁",
+      "ok": true,
+      "detail": "Mock Server\n(6)"
+    },
+    {
+      "area": "T10 鍵盤導覽",
+      "name": "End 跳至最後一分頁 (契約診斷)",
+      "ok": true,
+      "detail": "契約診斷\n(✓)"
+    },
+    {
+      "area": "T10 鍵盤導覽",
+      "name": "Home 回到第一分頁 (API 與流程模擬)",
+      "ok": true,
+      "detail": "API 與流程模擬"
+    },
+    {
+      "area": "T10 畫布回推",
+      "name": "「畫布編輯」可將專案狀態機推回畫布設計器",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "area": "T10b 版本標示",
+      "name": "設計器的狀態機版本有 tooltip 說明來源",
+      "ok": true,
+      "detail": "v1.1.0: 此狀態機自身的版本（宣告於 omni_cash_transaction.yaml/json 的 Version 欄位），"
+    },
+    {
+      "area": "T11 本機監聽",
+      "name": "本機 HTTP 監聽對話框可開啟",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "area": "T11 本機監聽",
+      "name": "顯示監聽狀態與 127.0.0.1 綁定說明",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "area": "T11 本機監聽",
+      "name": "可啟動本機 HTTP 監聽並顯示埠號",
+      "ok": true,
+      "detail": "本機 HTTP 實機監聽（OpenAPI Path & Port） 127.0.0.1 監聽中（已接收 0 筆外部請求）  自動依 OpenAPI servers 與 paths 掛載，UI 規則／Chaos 修改即時同步，外部請求同步顯示"
+    },
+    {
+      "area": "T11 本機監聽",
+      "name": "可停止本機 HTTP 監聽",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "area": "T12 損毀儲存",
+      "name": "損毀的 localStorage 不會讓設計器載入失敗",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "area": "T12 損毀儲存",
+      "name": "損毀的項目已被自動清除",
+      "ok": true,
+      "detail": "None"
+    }
+  ]
+}

@@ -2,7 +2,7 @@
   "name": "seata-saga-designer",
   "displayName": "Apache Seata Saga State Machine Designer",
   "description": "Self-contained offline Apache Seata Saga State Machine Designer hosted on a local VS Code port with status bar start/stop toggle, browser/tab preview, Custom Editor two-way sync, sidecar layout files, and JSON Schema support.",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "publisher": "seata-saga-tools",
   "license": "Apache-2.0",
   "icon": "icon.png",
