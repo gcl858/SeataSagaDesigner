@@ -340,6 +340,7 @@ export default function DesignerApp() {
   const [locale, setLocale] = useState<Locale>('zh-TW');
   const [darkMode, setDarkMode] = useState<boolean>(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const statusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [aiLayoutOpen, setAiLayoutOpen] = useState<boolean>(false);
   const [layoutFitNonce, setLayoutFitNonce] = useState<number>(0);
   const [relationHighlightEnabled, setRelationHighlightEnabled] =
@@ -724,11 +725,31 @@ export default function DesignerApp() {
     };
   }, []);
 
+  const dismissNotice = useCallback(() => {
+    if (statusTimerRef.current) {
+      clearTimeout(statusTimerRef.current);
+      statusTimerRef.current = null;
+    }
+    setStatusMessage(null);
+  }, []);
+
   const showNotice = useCallback((msg: string) => {
+    if (statusTimerRef.current) {
+      clearTimeout(statusTimerRef.current);
+    }
     setStatusMessage(msg);
-    setTimeout(() => {
+    statusTimerRef.current = setTimeout(() => {
+      statusTimerRef.current = null;
       setStatusMessage((curr) => (curr === msg ? null : curr));
     }, 2800);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (statusTimerRef.current) {
+        clearTimeout(statusTimerRef.current);
+      }
+    };
   }, []);
 
   const commitGraph = useCallback(
@@ -2938,13 +2959,13 @@ export default function DesignerApp() {
         navStack: [{ machineName: rootMachineName }],
       }));
       setActiveView('canvas');
-      setStatusMessage(
+      showNotice(
         locale === 'zh-TW'
           ? `已將專案狀態機（${Object.keys(graphs).length} 份）載入至畫布設計器，主流程：${rootMachineName}`
           : `Loaded ${Object.keys(graphs).length} project state machine(s) into Designer (${rootMachineName}).`
       );
     },
-    [locale]
+    [locale, showNotice]
   );
 
   const handleWorkspaceDragOver = useCallback(
@@ -3638,7 +3659,10 @@ export default function DesignerApp() {
               exit={{ opacity: 0, y: 8 }}
               transition={{ duration: 0.18 }}
               role="status"
-              className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-lg bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-medium shadow-lg"
+              aria-live="polite"
+              onClick={dismissNotice}
+              title={locale === 'zh-TW' ? '點擊關閉提示' : 'Click to dismiss'}
+              className="fixed bottom-14 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-lg bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-medium shadow-lg cursor-pointer"
             >
               {statusMessage}
             </motion.div>
