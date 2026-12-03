@@ -12,6 +12,18 @@ const ROOT = process.cwd();
 const FEATURES_DIR = path.join(ROOT, 'examples', 'features');
 const OUT_DIR = path.join(ROOT, 'public', 'examples');
 
+/**
+ * Write a file atomically: write to a temp file first, then rename over the
+ * target. A plain `writeFileSync` truncates the destination before writing, so
+ * a reader (e.g. the dev server or a static file server) can observe a
+ * partially-written JSON file and fail with "Unexpected end of JSON input".
+ */
+function writeJsonAtomic(targetPath, payload) {
+  const tmpPath = `${targetPath}.${process.pid}.tmp`;
+  fs.writeFileSync(tmpPath, JSON.stringify(payload, null, 2), 'utf8');
+  fs.renameSync(tmpPath, targetPath);
+}
+
 const TEXT_EXTENSIONS = new Set([
   '.yaml',
   '.yml',
@@ -87,7 +99,7 @@ function main() {
         generatedAt: new Date().toISOString(),
         files,
       };
-      fs.writeFileSync(bundlePath, JSON.stringify(payload, null, 2), 'utf8');
+      writeJsonAtomic(bundlePath, payload);
 
       index.push({
         id: entry.name,
@@ -100,11 +112,10 @@ function main() {
     }
   }
 
-  fs.writeFileSync(
-    path.join(OUT_DIR, 'features-index.json'),
-    JSON.stringify({ generatedAt: new Date().toISOString(), examples: index }, null, 2),
-    'utf8'
-  );
+  writeJsonAtomic(path.join(OUT_DIR, 'features-index.json'), {
+    generatedAt: new Date().toISOString(),
+    examples: index,
+  });
 
   console.log(`[sync-example-bundles] Synced ${index.length} feature example(s) to public/examples/`);
 }

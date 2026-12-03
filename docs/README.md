@@ -18,3 +18,7 @@
 - [08. VS Code 離線擴充套件（.vsix）與本地伺服器掛載](./08-vscode-extension.md) — 透過 npm run build:vsix 手動編譯完全離線自包含的 .vsix 擴充套件，於 VS Code Extension Host 掛載完整設計器網站至本地 Port，並支援底部狀態列一鍵啟停與 Custom Editor 雙向同步。
 - [09. Seata STATE_LANG 規格、側車座標 Schema 與部署設定](./09-schema-and-deployment.md) — Apache Seata Saga STATE_LANG JSON／YAML 核心欄位總表、SEATA_SAGA_LAYOUT 側車座標檔規格、Input/Output 與 SpEL 表達式速查，以及伺服器環境變數與 GitHub Pages 部署指南。
 - [10. 常見問題排除（FAQ）與團隊最佳實務清單](./10-troubleshooting-and-faq.md) — 彙整實務開發中最常遇到的雙檔匯入、大型圖排版、關聯聚焦、高解析 PNG 匯出、AI 排版連線診斷、YAML 註解保留與 VS Code 離線部署排錯解法與團隊規範清單。
+
+## 測試說明
+
+- [專案模擬功能詳細測試說明](./testing/11-project-simulator-test-report.md) — 以內建瀏覽器自動化驗證「專案模擬」工作台：專案載入、Entry API 執行、Saga 模擬回放、Mock Server 規則與 Chaos 注入、劇本 E2E 斷言矩陣、狀態稽核與對帳、契約診斷、執行設定與設計器雙向連動，共 50 項斷言全數通過（附 18 張截圖與可重現的 Playwright 腳本）。

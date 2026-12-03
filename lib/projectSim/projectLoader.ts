@@ -120,7 +120,15 @@ function parseYamlOrJson(content: string, path: string): any {
   const trimmed = content.trim();
   if (!trimmed) return null;
   if (path.toLowerCase().endsWith('.json') || trimmed.startsWith('{') || trimmed.startsWith('[')) {
-    return JSON.parse(trimmed);
+    // Surface a path-qualified error instead of a bare "Unexpected end of JSON input",
+    // so a malformed project file points at the offending file.
+    try {
+      return JSON.parse(trimmed);
+    } catch (err) {
+      throw new Error(
+        `Failed to parse JSON in '${path}': ${err instanceof Error ? err.message : String(err)}`
+      );
+    }
   }
   return YAML.parse(content);
 }

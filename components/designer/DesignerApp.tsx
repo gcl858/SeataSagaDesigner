@@ -433,12 +433,18 @@ export default function DesignerApp() {
           SIM_CUSTOM_SCENARIOS_KEY
         );
         if (savedCustomScenarios) {
-          const parsedScenarios = JSON.parse(savedCustomScenarios) as Record<
-            string,
-            SimulationScenario[]
-          >;
-          if (parsedScenarios && typeof parsedScenarios === 'object') {
-            setSimCustomScenariosByRoot(parsedScenarios);
+          // A truncated/partial write (e.g. another tab saving concurrently) must not
+          // break the whole hydration — drop the corrupted entry and start clean.
+          try {
+            const parsedScenarios = JSON.parse(savedCustomScenarios) as Record<
+              string,
+              SimulationScenario[]
+            >;
+            if (parsedScenarios && typeof parsedScenarios === 'object') {
+              setSimCustomScenariosByRoot(parsedScenarios);
+            }
+          } catch {
+            window.localStorage.removeItem(SIM_CUSTOM_SCENARIOS_KEY);
           }
         }
         const savedRelEnabled = window.localStorage.getItem(

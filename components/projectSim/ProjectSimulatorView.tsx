@@ -243,11 +243,16 @@ export default function ProjectSimulatorView({
     icon: React.ComponentType<{ className?: string }>;
     badge?: string | number;
     badgeTone?: string;
+    /** Explains what the badge counts, e.g. "16 實例 · 16 待處理". */
+    badgeHint?: string;
   }> = [
     {
       id: 'api-flow',
       label: isZh ? 'API 與流程模擬' : 'API & Flow',
       icon: Globe,
+      badgeHint: isZh
+        ? `${session.bundle.internalOps.length} 個 Entry API 端點 · 綁定 ${session.bundle.rootMachineName ?? '—'}`
+        : `${session.bundle.internalOps.length} Entry API endpoint(s) · bound to ${session.bundle.rootMachineName ?? '—'}`,
     },
     {
       id: 'mocks',
@@ -258,12 +263,23 @@ export default function ProjectSimulatorView({
           ? `⚡${activeChaosCount}`
           : session.bundle.externalOps.length,
       badgeTone: activeChaosCount > 0 ? 'text-amber-600 dark:text-amber-400 font-bold' : undefined,
+      badgeHint:
+        activeChaosCount > 0
+          ? isZh
+            ? `${activeChaosCount} 條 Chaos 覆寫生效中 · 另有 ${session.bundle.externalOps.length} 個外部操作`
+            : `${activeChaosCount} active chaos override(s) · ${session.bundle.externalOps.length} external operation(s)`
+          : isZh
+            ? `${session.bundle.externalOps.length} 個外部 OpenAPI 操作`
+            : `${session.bundle.externalOps.length} external OpenAPI operation(s)`,
     },
     {
       id: 'scenarios',
       label: isZh ? '劇本 E2E' : 'Scenarios',
       icon: ListChecks,
       badge: session.scenarios.length,
+      badgeHint: isZh
+        ? `${session.scenarios.length} 個 E2E 情境劇本`
+        : `${session.scenarios.length} E2E scenario(s)`,
     },
     {
       id: 'audit',
@@ -271,6 +287,9 @@ export default function ProjectSimulatorView({
       icon: Activity,
       badge: openCaseCount > 0 ? `!${openCaseCount}` : instanceCount || undefined,
       badgeTone: openCaseCount > 0 ? 'text-red-600 dark:text-red-400 font-bold' : undefined,
+      badgeHint: isZh
+        ? `${instanceCount} 實例 · ${openCaseCount} 待處理`
+        : `${instanceCount} instance(s) · ${openCaseCount} open`,
     },
     {
       id: 'validator',
@@ -289,6 +308,11 @@ export default function ProjectSimulatorView({
           : validationReport && validationReport.warningCount > 0
             ? 'text-amber-600 font-bold'
             : 'text-emerald-600 font-bold',
+      badgeHint: validationReport
+        ? isZh
+          ? `${validationReport.errorCount} 錯誤 · ${validationReport.warningCount} 警告 · ${validationReport.infoCount} 資訊`
+          : `${validationReport.errorCount} error(s) · ${validationReport.warningCount} warning(s) · ${validationReport.infoCount} info`
+        : undefined,
     },
   ];
 
@@ -318,7 +342,14 @@ export default function ProjectSimulatorView({
                 {session.bundle.feature.id}
               </span>
             </span>
-            <span className="hidden xl:inline text-[11px] font-mono text-slate-400">
+            <span
+              className="hidden xl:inline text-[11px] font-mono text-slate-400"
+              title={
+                isZh
+                  ? `Feature 版本（來自 ${session.bundle.feature.featureYamlPath ?? 'feature.yaml'}）；狀態機版本請見各狀態機分頁`
+                  : `Feature version (from ${session.bundle.feature.featureYamlPath ?? 'feature.yaml'}); state machine versions are shown per machine`
+              }
+            >
               v{session.bundle.feature.version}
             </span>
           </div>
@@ -375,6 +406,14 @@ export default function ProjectSimulatorView({
                 data-testid={`proj-sim-tab-${tab.id}`}
                 onClick={() => setActiveTab(tab.id)}
                 onKeyDown={(e) => handleTabKeyDown(e, idx)}
+                title={tab.badgeHint}
+                aria-label={
+                  tab.badgeHint
+                    ? tab.badge !== undefined
+                      ? `${tab.label} (${tab.badge}) — ${tab.badgeHint}`
+                      : `${tab.label} — ${tab.badgeHint}`
+                    : tab.label
+                }
                 className={`relative px-2.5 h-11 inline-flex items-center gap-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-600 ${
                   selected
                     ? 'text-blue-700 dark:text-blue-400 after:content-[""] after:absolute after:inset-x-0 after:bottom-0 after:border-b-2 after:border-blue-700 dark:after:border-blue-400'

@@ -287,7 +287,15 @@ export default function WorkspaceToolbar({
             {machineName}
           </span>
           <span aria-hidden="true">·</span>
-          <span>v{machineVersion}</span>
+          <span
+            title={
+              locale === 'zh-TW'
+                ? `此狀態機自身的版本（宣告於 ${machineName}.yaml/json 的 Version 欄位），與 Feature 版本相互獨立`
+                : `This state machine's own version (declared in the Version field of ${machineName}.yaml/json), independent of the Feature version`
+            }
+          >
+            v{machineVersion}
+          </span>
           <span aria-hidden="true">·</span>
           <span>
             {nodeCount} {locale === 'zh-TW' ? '節點' : 'states'}

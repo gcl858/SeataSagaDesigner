@@ -256,7 +256,14 @@ export function parseSeataSourceToGraph(
 
   const looksJson = trimmed.startsWith('{');
   if (hint === 'json' || (!hint && looksJson)) {
-    const parsed = JSON.parse(trimmed) as Partial<SeataStateMachineJson>;
+    let parsed: Partial<SeataStateMachineJson>;
+    try {
+      parsed = JSON.parse(trimmed) as Partial<SeataStateMachineJson>;
+    } catch (err) {
+      throw new Error(
+        `Invalid JSON content: ${err instanceof Error ? err.message : String(err)}`
+      );
+    }
     if (!parsed || typeof parsed !== 'object' || !parsed.States) {
       throw new Error(
         'JSON must be a valid Seata StateMachine object containing "States".'

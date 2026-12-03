@@ -2290,6 +2290,12 @@ export function buildDocsMarkdownFiles(
         `- [${ch.index}. ${ch.title}](./${ch.slug}.md) — ${ch.summary}`
     ),
     '',
+    locale === 'zh-TW' ? '## 測試說明' : '## Testing Notes',
+    '',
+    locale === 'zh-TW'
+      ? '- [專案模擬功能詳細測試說明](./testing/11-project-simulator-test-report.md) — 以內建瀏覽器自動化驗證「專案模擬」工作台：專案載入、Entry API 執行、Saga 模擬回放、Mock Server 規則與 Chaos 注入、劇本 E2E 斷言矩陣、狀態稽核與對帳、契約診斷、執行設定與設計器雙向連動，共 50 項斷言全數通過（附 18 張截圖與可重現的 Playwright 腳本）。'
+      : '- [Project Simulator — Detailed Test Report](./testing/11-project-simulator-test-report.md) — Browser-automated verification of the Project Simulator workbench: project loading, Entry API execution, Saga replay, Mock Server rules & chaos injection, E2E scenario assertion matrix, state auditing & reconciliation, contract diagnostics, runtime settings and Designer round-trip — 50/50 assertions passing (18 screenshots and a reproducible Playwright script included).',
+    '',
   ];
 
   const entries: ZipEntryInput[] = [
