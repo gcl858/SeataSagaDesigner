@@ -330,6 +330,26 @@ function main() {
     ['tsc', '-p', 'vscode-extension/tsconfig.json']
   );
 
+  // Step 2b: Bundle zero-dependency `yaml` runtime required by Project Simulator live servers
+  const yamlSrcDir = path.join(ROOT_DIR, 'node_modules', 'yaml');
+  const yamlDestDir = path.join(EXT_DIST_DIR, 'node_modules', 'yaml');
+  if (fs.existsSync(yamlSrcDir)) {
+    console.log('\n▶ Bundling self-contained `yaml` runtime into vscode-extension/dist/node_modules/yaml...');
+    fs.mkdirSync(yamlDestDir, { recursive: true });
+    for (const file of ['package.json', 'util.js']) {
+      const srcFile = path.join(yamlSrcDir, file);
+      if (fs.existsSync(srcFile)) {
+        fs.copyFileSync(srcFile, path.join(yamlDestDir, file));
+      }
+    }
+    const yamlDistSrc = path.join(yamlSrcDir, 'dist');
+    const yamlDistDest = path.join(yamlDestDir, 'dist');
+    fs.cpSync(yamlDistSrc, yamlDistDest, {
+      recursive: true,
+      filter: (src) => !src.endsWith('.d.ts'),
+    });
+  }
+
   // Step 3: Sync web export into vscode-extension/web-dist
   console.log('\n▶ Syncing static website assets into vscode-extension/web-dist...');
   fs.rmSync(EXT_WEB_DIST_DIR, { recursive: true, force: true });

@@ -1,5 +1,5 @@
 import YAML from 'yaml';
-import type { SagaGraph, SimulationResult } from '@/lib/saga/types';
+import type { SagaGraph, SimulationResult } from '../saga/types';
 import { buildOperationSampleRequest } from './openApiValidator';
 import { inspectSpelRule } from './spelEngine';
 import type { VirtualMockServer } from './mockServer';

@@ -1,5 +1,5 @@
-import type { SagaGraph } from '@/lib/saga/types';
-import { inferInitialContextFromWorkspace } from '@/lib/saga/simulationScenarios';
+import type { SagaGraph } from '../saga/types';
+import { inferInitialContextFromWorkspace } from '../saga/simulationScenarios';
 import { validateProjectContracts } from './contractValidator';
 import { executeEntryApiRequest, type EntryGatewayRequest } from './entryGateway';
 import { VirtualMockServer } from './mockServer';

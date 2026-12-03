@@ -1,5 +1,5 @@
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
-import type { SagaGraph } from '@/lib/saga/types';
+import type { SagaGraph } from '../../saga/types';
 import { matchLiveRoute, planLiveServerListeners } from '../liveServerPlanner';
 import { ProjectSimulatorSession } from '../projectSession';
 import { generateUuid } from '../spelEngine';

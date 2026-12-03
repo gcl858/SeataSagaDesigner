@@ -3,6 +3,7 @@ import type { AddressInfo, Socket } from 'node:net';
 import fs from 'node:fs';
 import path from 'node:path';
 import { AiLayoutConfig, handleAiLayoutRequest } from './aiLayoutHandler';
+import { handleLiveServersRequest, stopProjectSimLiveServers } from './liveServersHandler';
 
 export type ServerStatus = 'stopped' | 'starting' | 'running' | 'error';
 
@@ -187,6 +188,15 @@ export class LocalDesignerServer {
     // Native MiniMax AI Layout endpoint
     if (pathname === '/api/saga/ai-layout' || pathname === '/api/saga/ai-layout/') {
       await handleAiLayoutRequest(req, res, this.getAiLayoutConfig);
+      return;
+    }
+
+    // Native Project Simulator Live Local HTTP Servers control endpoint
+    if (
+      pathname === '/api/project-sim/live-servers' ||
+      pathname === '/api/project-sim/live-servers/'
+    ) {
+      await handleLiveServersRequest(req, res, parsedUrl, this.log);
       return;
     }
 
@@ -399,6 +409,9 @@ export class LocalDesignerServer {
         // Ignore start failure while stopping
       }
     }
+
+    // Ensure any active Project Simulator live HTTP listeners are also released cleanly.
+    await stopProjectSimLiveServers();
 
     const srv = this.server;
     this.server = null;

@@ -7,7 +7,7 @@
     "domain": "financial-repayment"
   },
   "fileCount": 23,
-  "generatedAt": "2026-12-03T02:52:21.967Z",
+  "generatedAt": "2026-12-03T03:04:16.651Z",
   "files": [
     {
       "path": "db/manual/omni_cash_transaction_view.sql",

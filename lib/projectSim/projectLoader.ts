@@ -1,6 +1,6 @@
 import YAML from 'yaml';
-import { parseSeataImportBundle } from '@/lib/saga/batchImport';
-import type { SagaGraph } from '@/lib/saga/types';
+import { parseSeataImportBundle } from '../saga/batchImport';
+import type { SagaGraph } from '../saga/types';
 import { resolveRef } from './openApiValidator';
 import type {
   DiscoveredJavaBean,

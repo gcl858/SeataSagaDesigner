@@ -76,6 +76,68 @@ test('LocalDesignerServer serves static pages, blocks traversal, falls back on b
       assert.equal(aiJson.ok, true);
       assert.equal(aiJson.runtime, 'vscode-extension-local-server');
 
+      // 4b. Native /api/project-sim/live-servers GET + POST + DELETE endpoint
+      const liveCapRes = await fetch(`${started.url}/api/project-sim/live-servers`);
+      assert.equal(liveCapRes.status, 200);
+      const liveCapJson = await liveCapRes.json();
+      assert.equal(liveCapJson.supported, true);
+      assert.equal(liveCapJson.running, false);
+
+      const liveStartRes = await fetch(`${started.url}/api/project-sim/live-servers`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          projectId: 'vsix-smoke',
+          files: [
+            {
+              path: 'specs/internal/api.yaml',
+              content: [
+                'openapi: 3.0.3',
+                'info:',
+                '  title: VSIX Smoke',
+                '  version: "1.0.0"',
+                'servers:',
+                '  - url: http://localhost:19180',
+                'paths:',
+                '  /ping:',
+                '    post:',
+                '      operationId: pingOp',
+                '      responses:',
+                '        "200":',
+                '          description: OK',
+              ].join('\n'),
+            },
+            {
+              path: 'statelang/pingOp.saga.yaml',
+              content: [
+                'Name: pingOp',
+                'StartState: Done',
+                'States:',
+                '  Done:',
+                '    Type: Succeed',
+              ].join('\n'),
+            },
+          ],
+        }),
+      });
+      assert.equal(liveStartRes.status, 200);
+      const liveStartJson = await liveStartRes.json();
+      assert.equal(liveStartJson.running, true);
+      assert.equal(liveStartJson.listeners.length, 1);
+      assert.equal(liveStartJson.listeners[0].status, 'LISTENING');
+
+      const simRoutesRes = await fetch('http://127.0.0.1:19180/__sim/routes');
+      assert.equal(simRoutesRes.status, 200);
+      const simRoutesJson = await simRoutesRes.json();
+      assert.equal(simRoutesJson.routes.length, 1);
+
+      const liveStopRes = await fetch(`${started.url}/api/project-sim/live-servers`, {
+        method: 'DELETE',
+      });
+      assert.equal(liveStopRes.status, 200);
+      const liveStopJson = await liveStopRes.json();
+      assert.equal(liveStopJson.running, false);
+
       // 5. Missing route returns 404
       const missingRes = await fetch(`${started.url}/does-not-exist`);
       assert.equal(missingRes.status, 404);

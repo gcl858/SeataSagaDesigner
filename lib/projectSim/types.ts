@@ -1,4 +1,4 @@
-import type { SagaGraph, SimulationResult } from '@/lib/saga/types';
+import type { SagaGraph, SimulationResult } from '../saga/types';
 
 export type ValidationMode = 'OFF' | 'WARN' | 'STRICT';
 

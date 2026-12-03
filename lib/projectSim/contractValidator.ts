@@ -1,4 +1,4 @@
-import type { SagaGraph } from '@/lib/saga/types';
+import type { SagaGraph } from '../saga/types';
 import { validateOpenApiRefs } from './openApiValidator';
 import { BUILTIN_PLATFORM_BEAN_METHODS, type ProjectServiceRegistry } from './platformBeans';
 import { inspectSpelRule } from './spelEngine';

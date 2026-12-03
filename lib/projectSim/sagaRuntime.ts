@@ -2,8 +2,8 @@ import {
   deepCloneValue,
   evaluateGroovyScriptSafe,
   evaluateSpelExpression as evaluateLegacySpelForClauses,
-} from '@/lib/saga/expressionEngine';
-import { computeContextDiff, makeScopedNodeKey } from '@/lib/saga/simulator';
+} from '../saga/expressionEngine';
+import { computeContextDiff, makeScopedNodeKey } from '../saga/simulator';
 import type {
   ChoiceBranchEvaluation,
   CompensationStackEntrySnapshot,
@@ -15,7 +15,7 @@ import type {
   SimulationResult,
   SimulationStep,
   StatusRuleEvaluation,
-} from '@/lib/saga/types';
+} from '../saga/types';
 import { extractOperationFieldDescriptors } from './openApiValidator';
 import { evalSpel, evalSpelBoolean, matchesSeataException } from './spelEngine';
 import type {
