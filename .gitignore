@@ -11,3 +11,5 @@ dist-vsix/
 vscode-extension/dist/
 vscode-extension/web-dist/
 *.vsix
+aistudio/.runtime/
+aistudio/aistudio.config.local.json

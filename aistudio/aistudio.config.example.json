@@ -1,0 +1,44 @@
+{
+  "projectName": "AI Studio Universal Ops",
+  "mode": "in-process",
+  "server": {
+    "basePath": "/aistudio",
+    "legacyAliases": ["/__ops"],
+    "trustProxy": true
+  },
+  "security": {
+    "authMode": "optional-token",
+    "commandPolicy": "standard",
+    "filesMode": "rw",
+    "allowLocalAiEndpoints": true,
+    "enablePty": false
+  },
+  "workspace": {
+    "root": ".",
+    "extraAllowedRoots": [],
+    "protectedWritePaths": [".git/objects/**", ".git/refs/**", "aistudio/.runtime/**"],
+    "quickJumps": ["", "app", "components", "lib", "aistudio"]
+  },
+  "monitor": {
+    "sampleIntervalMs": 2000,
+    "historyPoints": 450,
+    "thresholds": {
+      "memoryWarnPct": 80,
+      "memoryCritPct": 92,
+      "diskWarnPct": 85
+    }
+  },
+  "runner": {
+    "defaultTimeoutMs": 120000,
+    "maxConcurrentRuns": 4,
+    "autoDiscoverScripts": true,
+    "presets": []
+  },
+  "ai": {
+    "defaultRedaction": true,
+    "maxContextBytes": 204800,
+    "enableToolCalling": true,
+    "toolApprovalPolicy": "write-and-exec"
+  },
+  "services": []
+}

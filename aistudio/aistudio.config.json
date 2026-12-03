@@ -1,0 +1,117 @@
+{
+  "projectName": "Seata Saga Designer",
+  "mode": "in-process",
+  "server": {
+    "basePath": "/aistudio",
+    "legacyAliases": ["/__ops"],
+    "trustProxy": true
+  },
+  "security": {
+    "authMode": "optional-token",
+    "commandPolicy": "standard",
+    "filesMode": "rw",
+    "allowLocalAiEndpoints": true,
+    "enablePty": false
+  },
+  "workspace": {
+    "root": ".",
+    "extraAllowedRoots": [],
+    "protectedWritePaths": [
+      ".git/objects/**",
+      ".git/refs/**",
+      "aistudio/.runtime/**",
+      "out/**",
+      "dist-vsix/**",
+      "vscode-extension/web-dist/**"
+    ],
+    "quickJumps": [
+      "",
+      "app",
+      "components/designer",
+      "components/projectSim",
+      "lib/saga",
+      "examples",
+      "vscode-extension",
+      "docs",
+      "scripts",
+      "aistudio"
+    ]
+  },
+  "monitor": {
+    "sampleIntervalMs": 2000,
+    "historyPoints": 450,
+    "thresholds": {
+      "memoryWarnPct": 80,
+      "memoryCritPct": 92,
+      "diskWarnPct": 85
+    }
+  },
+  "runner": {
+    "defaultTimeoutMs": 180000,
+    "maxConcurrentRuns": 4,
+    "autoDiscoverScripts": true,
+    "presets": [
+      {
+        "id": "saga-typecheck",
+        "label": "TypeScript 嚴格型別檢查",
+        "category": "project",
+        "command": "npx tsc --noEmit",
+        "description": "檢查全專案（含 Seata Saga Designer 與 aistudio）TypeScript 型別",
+        "source": "aistudio.config.json",
+        "tags": ["ts", "check"]
+      },
+      {
+        "id": "saga-unit-tests",
+        "label": "執行 Seata Saga 單元測試",
+        "category": "project",
+        "command": "npx --yes tsx --test lib/saga/*.test.ts",
+        "description": "驗證狀態機序列化、YAML、佈局與模擬器核心邏輯",
+        "source": "aistudio.config.json",
+        "tags": ["saga", "test"]
+      },
+      {
+        "id": "saga-sync-examples",
+        "label": "同步範例套件 (sync:examples)",
+        "category": "project",
+        "command": "npm run sync:examples",
+        "description": "重新同步 public/examples 範例狀態機套件",
+        "source": "aistudio.config.json",
+        "tags": ["saga", "examples"]
+      },
+      {
+        "id": "saga-build-pages",
+        "label": "建置 GitHub Pages 靜態站點",
+        "category": "project",
+        "command": "npm run build:pages",
+        "description": "驗證 GitHub Pages 靜態匯出建置（output: export）",
+        "source": "aistudio.config.json",
+        "tags": ["build", "pages"]
+      },
+      {
+        "id": "saga-build-vsix",
+        "label": "打包 VS Code VSIX（不遞增版號）",
+        "category": "project",
+        "command": "npm run build:vsix:no-bump",
+        "description": "建置並打包 Seata Saga Designer VS Code 擴充套件",
+        "source": "aistudio.config.json",
+        "tags": ["build", "vsix"]
+      }
+    ]
+  },
+  "ai": {
+    "defaultRedaction": true,
+    "maxContextBytes": 204800,
+    "enableToolCalling": true,
+    "toolApprovalPolicy": "write-and-exec"
+  },
+  "services": [
+    {
+      "name": "host-nextjs",
+      "label": "Seata Saga Designer Web (Port 3000)",
+      "command": "npm run dev",
+      "port": 3000,
+      "healthUrl": "http://127.0.0.1:3000/aistudio/api/meta",
+      "protected": true
+    }
+  ]
+}

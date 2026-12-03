@@ -9,6 +9,8 @@ import { copyTextToClipboard } from '@/lib/saga/diagramExportClient';
 
 export type WorkspaceView = 'canvas' | 'split' | 'json' | 'simulate' | 'project-simulate';
 
+const IS_STATIC_EXPORT = process.env.NEXT_PUBLIC_IS_STATIC_EXPORT === 'true';
+
 interface TopHeaderProps {
   activeView: WorkspaceView;
   onChangeView: (view: WorkspaceView) => void;
@@ -117,6 +119,17 @@ export default function TopHeader({
           >
             {t.navDocs}
           </Link>
+          {!IS_STATIC_EXPORT && (
+            <Link
+              href="/aistudio"
+              target="_blank"
+              rel="noopener noreferrer"
+              data-testid="nav-ops-link"
+              className="relative py-4 ml-4 text-sm font-medium whitespace-nowrap shrink-0 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+            >
+              {t.navOps}
+            </Link>
+          )}
           <button
             type="button"
             data-testid="btn-copy-site-url"
