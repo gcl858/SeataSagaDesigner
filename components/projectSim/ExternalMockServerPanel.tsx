@@ -1,7 +1,8 @@
 'use client';
 
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
+  Activity,
   Server,
   Zap,
   Play,
@@ -12,6 +13,7 @@ import {
   Download,
   ArrowUp,
   ArrowDown,
+  ArrowRight,
   Copy,
   Check,
   Search,
@@ -19,6 +21,7 @@ import {
   ShieldOff,
   AlertTriangle,
   CheckCircle2,
+  Clock,
   XCircle,
   Edit3,
 } from 'lucide-react';
@@ -35,6 +38,10 @@ import {
   parseOperationServerTarget,
 } from '@/lib/projectSim/liveServerPlanner';
 import { resolveOperationPath } from '@/lib/projectSim/entryGateway';
+import TrafficLogInspector, {
+  formatLogTimeFull,
+  formatLogTimeShort,
+} from './TrafficLogInspector';
 import type {
   ChaosOverrideMode,
   DryRunRuleResult,
@@ -42,6 +49,13 @@ import type {
   SpelExplainNode,
   TrafficLogEntry,
 } from '@/lib/projectSim/types';
+
+const SIDEBAR_WIDTH_STORAGE_KEY = 'seata-mock-sidebar-width';
+const DEFAULT_SIDEBAR_WIDTH = 356;
+const MIN_SIDEBAR_WIDTH = 260;
+const MAX_SIDEBAR_WIDTH = 640;
+
+type SidebarTabId = 'endpoints' | 'journal';
 
 interface ExternalMockServerPanelProps {
   session: ProjectSimulatorSession;
@@ -150,13 +164,120 @@ export default function ExternalMockServerPanel({
     matchedRuleIndex: number | null;
     overrideApplied?: string;
     body: unknown;
+    logId?: string;
   } | null>(null);
   const [copiedCurl, setCopiedCurl] = useState(false);
 
-  // Traffic Journal filter state
+  // Sidebar tab & resizable width state
+  const [sidebarTab, setSidebarTab] = useState<SidebarTabId>('endpoints');
+  const [sidebarWidth, setSidebarWidth] = useState<number>(() => {
+    if (typeof window === 'undefined') return DEFAULT_SIDEBAR_WIDTH;
+    try {
+      const saved = window.localStorage.getItem(SIDEBAR_WIDTH_STORAGE_KEY);
+      if (saved) {
+        const parsed = Number(saved);
+        if (Number.isFinite(parsed) && parsed >= MIN_SIDEBAR_WIDTH && parsed <= MAX_SIDEBAR_WIDTH) {
+          return parsed;
+        }
+      }
+    } catch {
+      // Ignore storage access failures in restricted environments
+    }
+    return DEFAULT_SIDEBAR_WIDTH;
+  });
+  const [isResizingSidebar, setIsResizingSidebar] = useState(false);
+  const resizingSidebarRef = useRef<{ startX: number; startW: number } | null>(null);
+  const endpointsTabRef = useRef<HTMLButtonElement | null>(null);
+  const journalTabRef = useRef<HTMLButtonElement | null>(null);
+
+  const clampSidebarWidth = useCallback((w: number) => {
+    const viewportCap =
+      typeof window !== 'undefined'
+        ? Math.max(MIN_SIDEBAR_WIDTH, Math.min(MAX_SIDEBAR_WIDTH, window.innerWidth - 420))
+        : MAX_SIDEBAR_WIDTH;
+    return Math.round(Math.max(MIN_SIDEBAR_WIDTH, Math.min(viewportCap, w)));
+  }, []);
+
+  const persistSidebarWidth = useCallback((w: number) => {
+    try {
+      window.localStorage.setItem(SIDEBAR_WIDTH_STORAGE_KEY, String(w));
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
+
+  const handleStartSidebarResize = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    resizingSidebarRef.current = { startX: e.clientX, startW: sidebarWidth };
+    setIsResizingSidebar(true);
+    const prevCursor = document.body.style.cursor;
+    const prevUserSelect = document.body.style.userSelect;
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
+
+    let latestWidth = sidebarWidth;
+    const onMove = (ev: PointerEvent) => {
+      if (!resizingSidebarRef.current) return;
+      const delta = ev.clientX - resizingSidebarRef.current.startX;
+      latestWidth = clampSidebarWidth(resizingSidebarRef.current.startW + delta);
+      setSidebarWidth(latestWidth);
+    };
+    const onUp = () => {
+      resizingSidebarRef.current = null;
+      setIsResizingSidebar(false);
+      document.body.style.cursor = prevCursor;
+      document.body.style.userSelect = prevUserSelect;
+      persistSidebarWidth(latestWidth);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  };
+
+  const handleSidebarResizerKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const step = e.shiftKey ? 40 : 16;
+    if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      const next = clampSidebarWidth(sidebarWidth - step);
+      setSidebarWidth(next);
+      persistSidebarWidth(next);
+    } else if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      const next = clampSidebarWidth(sidebarWidth + step);
+      setSidebarWidth(next);
+      persistSidebarWidth(next);
+    } else if (e.key === 'Home' || e.key === 'Enter') {
+      e.preventDefault();
+      const next = clampSidebarWidth(DEFAULT_SIDEBAR_WIDTH);
+      setSidebarWidth(next);
+      persistSidebarWidth(next);
+    }
+  };
+
+  const handleSidebarTabKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
+    if (e.key === 'ArrowRight' || e.key === 'ArrowLeft' || e.key === 'Home' || e.key === 'End') {
+      e.preventDefault();
+      const nextTab: SidebarTabId =
+        e.key === 'Home'
+          ? 'endpoints'
+          : e.key === 'End'
+            ? 'journal'
+            : sidebarTab === 'endpoints'
+              ? 'journal'
+              : 'endpoints';
+      setSidebarTab(nextTab);
+      (nextTab === 'endpoints' ? endpointsTabRef : journalTabRef).current?.focus();
+    }
+  };
+
+  // Traffic Journal filter & selection state
   const [journalSearch, setJournalSearch] = useState('');
   const [journalStatus, setJournalStatus] = useState<'' | '2xx' | '4xx' | '5xx'>('');
-  const [expandedLogId, setExpandedLogId] = useState<string | null>(null);
+  const [journalOrigin, setJournalOrigin] = useState<'' | TrafficLogEntry['origin']>('');
+  const [selectedLogId, setSelectedLogId] = useState<string | null>(null);
   const customRuleSeqRef = useRef(0);
 
   const handleSelectOp = (nextKey: string) => {
@@ -352,161 +473,604 @@ export default function ExternalMockServerPanel({
       matchedRuleIndex: res.matchedRuleIndex,
       overrideApplied: res.overrideApplied,
       body: res.body,
+      logId: res.logEntry?.id,
     });
     onStateMutated();
   };
 
   const allLogs = session.mockServer.getLogs();
+  const errorLogCount = useMemo(
+    () => allLogs.filter((l) => l.responseStatus >= 400).length,
+    [allLogs]
+  );
   const qJournal = journalSearch.trim().toLowerCase();
-  const filteredLogs = allLogs.filter((log) => {
-    if (journalStatus === '2xx' && (log.responseStatus < 200 || log.responseStatus >= 300)) return false;
-    if (journalStatus === '4xx' && (log.responseStatus < 400 || log.responseStatus >= 500)) return false;
-    if (journalStatus === '5xx' && log.responseStatus < 500) return false;
-    if (!qJournal) return true;
-    return (
-      log.opId.toLowerCase().includes(qJournal) ||
-      log.path.toLowerCase().includes(qJournal) ||
-      (log.sagaStateName ?? '').toLowerCase().includes(qJournal)
+  const filteredLogs = useMemo(
+    () =>
+      allLogs.filter((log) => {
+        if (journalStatus === '2xx' && (log.responseStatus < 200 || log.responseStatus >= 300))
+          return false;
+        if (journalStatus === '4xx' && (log.responseStatus < 400 || log.responseStatus >= 500))
+          return false;
+        if (journalStatus === '5xx' && log.responseStatus < 500) return false;
+        if (journalOrigin && log.origin !== journalOrigin) return false;
+        if (!qJournal) return true;
+        return (
+          log.opId.toLowerCase().includes(qJournal) ||
+          log.path.toLowerCase().includes(qJournal) ||
+          (log.sagaStateName ?? '').toLowerCase().includes(qJournal) ||
+          (log.executionId ?? '').toLowerCase().includes(qJournal) ||
+          String(log.responseStatus).includes(qJournal)
+        );
+      }),
+    [allLogs, journalStatus, journalOrigin, qJournal]
+  );
+
+  const selectedLogIndex = useMemo(() => {
+    if (filteredLogs.length === 0) return -1;
+    if (selectedLogId) {
+      const idx = filteredLogs.findIndex((l) => l.id === selectedLogId);
+      if (idx >= 0) return idx;
+    }
+    return 0;
+  }, [filteredLogs, selectedLogId]);
+
+  const selectedLog: TrafficLogEntry | null =
+    selectedLogIndex >= 0 ? filteredLogs[selectedLogIndex] : null;
+
+  const findExternalOpForLog = useCallback(
+    (log: TrafficLogEntry) =>
+      externalOps.find((o) => o.opId === log.opId || `${o.specFile}#${o.opId}` === log.opId),
+    [externalOps]
+  );
+
+  const handleOpenLogInTester = (log: TrafficLogEntry) => {
+    const matchedOp = findExternalOpForLog(log);
+    if (!matchedOp) return;
+    const key = `${matchedOp.specFile}#${matchedOp.opId}`;
+    setSelectedOpKey(key);
+    setTestPathParams(log.pathParams ? { ...log.pathParams } : {});
+    setTestQueryParams(log.queryParams ? { ...log.queryParams } : {});
+    setTestBodyText(
+      log.requestBody !== undefined ? JSON.stringify(log.requestBody, null, 2) : '{}'
     );
-  });
+    setDryRunResults(null);
+    setLiveTestRes(null);
+    setEditingRuleIdx(null);
+    setSidebarTab('endpoints');
+  };
+
+  const handleJumpToLogEndpoint = (log: TrafficLogEntry) => {
+    const matchedOp = findExternalOpForLog(log);
+    if (!matchedOp) return;
+    handleSelectOp(`${matchedOp.specFile}#${matchedOp.opId}`);
+    setSidebarTab('endpoints');
+  };
+
+  const handleExportFilteredLogs = () => {
+    const blob = new Blob([JSON.stringify(filteredLogs, null, 2)], {
+      type: 'application/json;charset=utf-8',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `traffic-journal-${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   const maskPii = session.mockServer.getMaskPiiInLogs();
 
   return (
     <div className="flex-1 flex min-h-0 overflow-hidden bg-slate-50/50 dark:bg-slate-950">
-      {/* LEFT SIDEBAR: External Operations + Global Chaos */}
-      <aside className="w-72 shrink-0 h-full bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 flex flex-col overflow-hidden">
-        <div className="p-3 border-b border-slate-200 dark:border-slate-800 space-y-2 shrink-0">
-          <div className="flex items-center justify-between text-xs font-semibold text-slate-900 dark:text-slate-100">
-            <span className="inline-flex items-center gap-1.5">
-              <Server className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
-              <span>{isZh ? 'External Mock 端點' : 'External Operations'}</span>
-            </span>
-            <span className="font-mono text-[11px] text-slate-500 tabular-nums">
+      {/* LEFT SIDEBAR: Tabbed Master Pane (External Mock Endpoints | Live Traffic Journal) */}
+      <aside
+        style={{ width: sidebarWidth }}
+        className="shrink-0 h-full bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 flex flex-col overflow-hidden"
+      >
+        {/* Sidebar Tablist */}
+        <div
+          role="tablist"
+          aria-label={isZh ? 'Mock Server 左側檢視切換' : 'Mock Server sidebar views'}
+          className="flex flex-nowrap border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 shrink-0"
+        >
+          <button
+            ref={endpointsTabRef}
+            id="mock-sidebar-tab-endpoints"
+            type="button"
+            role="tab"
+            aria-selected={sidebarTab === 'endpoints'}
+            tabIndex={sidebarTab === 'endpoints' ? 0 : -1}
+            data-testid="mock-tab-endpoints"
+            onClick={() => setSidebarTab('endpoints')}
+            onKeyDown={handleSidebarTabKeyDown}
+            title={isZh ? 'External Mock 端點' : 'External Mock Endpoints'}
+            className={`relative flex-1 min-w-0 flex items-center justify-center gap-1.5 px-2.5 py-2.5 text-xs font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-600 ${
+              sidebarTab === 'endpoints'
+                ? 'bg-white dark:bg-slate-900 text-blue-700 dark:text-blue-400 after:content-[""] after:absolute after:inset-x-0 after:bottom-0 after:border-b-2 after:border-blue-600 dark:after:border-blue-400'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100/70 dark:hover:bg-slate-800/40'
+            }`}
+          >
+            <Server className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">{isZh ? 'External Mock 端點' : 'Mock Endpoints'}</span>
+            <span className="font-mono text-[10px] px-1.5 py-0.25 rounded-full bg-slate-200/80 dark:bg-slate-800 text-slate-600 dark:text-slate-300 tabular-nums shrink-0">
               {externalOps.length}
             </span>
-          </div>
-          <div className="relative">
-            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="search"
-              value={opSearch}
-              onChange={(e) => setOpSearch(e.target.value)}
-              placeholder={isZh ? '搜尋 opId 或路徑…' : 'Search opId or path…'}
-              className="w-full h-7 pl-7 pr-2 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-600"
-            />
-          </div>
-        </div>
+          </button>
 
-        <div className="flex-1 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800/80">
-          {filteredOps.length === 0 ? (
-            <div className="p-4 text-xs text-slate-500 dark:text-slate-400">
-              {isZh ? '無符合的外部端點。' : 'No external mock operations found.'}
-            </div>
-          ) : (
-            filteredOps.map((op) => {
-              const opRef = `${op.specFile}#${op.opId}`;
-              const isSelected = opRef === selectedOpRef;
-              const chaos = session.mockServer
-                .listChaosOverrides()
-                .find((c) => c.key === opRef || c.key === op.opId);
-              const attempts = session.mockServer.getAttemptCount(opRef);
-              return (
-                <button
-                  key={opRef}
-                  type="button"
-                  onClick={() => handleSelectOp(opRef)}
-                  className={`w-full text-left px-3 py-2.5 transition-colors cursor-pointer space-y-1 ${
-                    isSelected
-                      ? 'bg-blue-50/70 dark:bg-blue-950/40 border-l-2 border-blue-600'
-                      : 'hover:bg-slate-50 dark:hover:bg-slate-800/50'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-1.5">
-                    <span className="font-mono text-xs font-semibold text-slate-800 dark:text-slate-100 truncate">
-                      {op.opId}
-                    </span>
-                    <span className="text-[10px] font-mono text-slate-500 shrink-0 tabular-nums">
-                      {op.rules.length}R · #{attempts}
-                    </span>
-                  </div>
-                  <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate">
-                    <span className="font-semibold text-blue-700 dark:text-blue-400 mr-1">
-                      {op.method}
-                    </span>
-                    {op.path}
-                  </div>
-                  {chaos && (
-                    <div className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 text-[10px] font-mono font-semibold">
-                      <Zap className="w-2.5 h-2.5" />
-                      <span>{chaos.mode}{chaos.httpCode ? `:${chaos.httpCode}` : ''}</span>
-                    </div>
-                  )}
-                </button>
-              );
-            })
-          )}
-        </div>
-
-        {/* Global Chaos Override Bar */}
-        <div className="p-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 space-y-2 shrink-0">
-          <div className="flex items-center justify-between text-[11px]">
-            <span className="font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1">
-              <Zap className="w-3.5 h-3.5 text-amber-500" />
-              <span>{isZh ? '全域 Chaos 注入 (*)' : 'Global Chaos (*)'}</span>
-            </span>
-            <span className="font-mono text-[10px] text-amber-700 dark:text-amber-400">
-              {globalChaos ? globalChaos.mode : 'OFF'}
-            </span>
-          </div>
-          <div className="grid grid-cols-2 gap-1.5">
-            <button
-              type="button"
-              onClick={() => setChaos('*', 'FORCE_HTTP', { httpCode: 500 })}
-              className="px-2 py-1 text-[11px] font-medium rounded border border-red-200 dark:border-red-900 bg-white dark:bg-slate-900 text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 cursor-pointer"
-            >
-              Global 500
-            </button>
-            <button
-              type="button"
-              onClick={() => setChaos('*', 'FORCE_DELAY', { delayMs: 1500 })}
-              className="px-2 py-1 text-[11px] font-medium rounded border border-amber-200 dark:border-amber-900 bg-white dark:bg-slate-900 text-amber-700 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950/40 cursor-pointer"
-            >
-              Delay 1.5s
-            </button>
-            <button
-              type="button"
-              onClick={() => setChaos('*', 'FORCE_BUSINESS_FAIL')}
-              className="px-2 py-1 text-[11px] font-medium rounded border border-orange-200 dark:border-orange-900 bg-white dark:bg-slate-900 text-orange-700 dark:text-orange-400 hover:bg-orange-50 dark:hover:bg-orange-950/40 cursor-pointer"
-            >
-              Biz Fail
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                session.mockServer.clearAllChaosOverrides();
-                onStateMutated();
-              }}
-              className="px-2 py-1 text-[11px] font-medium rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-            >
-              {isZh ? '清除全部' : 'Clear All'}
-            </button>
-          </div>
           <button
+            ref={journalTabRef}
+            id="mock-sidebar-tab-journal"
             type="button"
-            onClick={() => {
-              session.mockServer.resetAttemptCounters();
-              onStateMutated();
-            }}
-            className="w-full py-1 text-[11px] text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
+            role="tab"
+            aria-selected={sidebarTab === 'journal'}
+            tabIndex={sidebarTab === 'journal' ? 0 : -1}
+            data-testid="mock-tab-journal"
+            onClick={() => setSidebarTab('journal')}
+            onKeyDown={handleSidebarTabKeyDown}
+            title={isZh ? '即時流量日誌 (Live Traffic Journal)' : 'Live Traffic Journal'}
+            className={`relative flex-1 min-w-0 flex items-center justify-center gap-1.5 px-2.5 py-2.5 text-xs font-semibold transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-600 ${
+              sidebarTab === 'journal'
+                ? 'bg-white dark:bg-slate-900 text-blue-700 dark:text-blue-400 after:content-[""] after:absolute after:inset-x-0 after:bottom-0 after:border-b-2 after:border-blue-600 dark:after:border-blue-400'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100/70 dark:hover:bg-slate-800/40'
+            }`}
           >
-            {isZh ? '重設所有 #attempt 計數器' : 'Reset All #attempt Counters'}
+            <Activity className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">{isZh ? '即時流量日誌' : 'Live Traffic'}</span>
+            <span
+              className={`font-mono text-[10px] px-1.5 py-0.25 rounded-full tabular-nums shrink-0 ${
+                errorLogCount > 0
+                  ? 'bg-red-100 dark:bg-red-950/70 text-red-700 dark:text-red-300'
+                  : 'bg-slate-200/80 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              {allLogs.length}
+            </span>
           </button>
         </div>
+
+        {/* TAB PANEL 1: External Mock Endpoints */}
+        {sidebarTab === 'endpoints' && (
+          <div
+            role="tabpanel"
+            aria-labelledby="mock-sidebar-tab-endpoints"
+            className="flex-1 flex flex-col min-h-0 overflow-hidden"
+          >
+            <div className="p-2.5 border-b border-slate-200 dark:border-slate-800 shrink-0">
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="search"
+                  value={opSearch}
+                  onChange={(e) => setOpSearch(e.target.value)}
+                  placeholder={isZh ? '搜尋 opId 或路徑…' : 'Search opId or path…'}
+                  className="w-full h-7 pl-7 pr-2 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-600"
+                />
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800/80">
+              {filteredOps.length === 0 ? (
+                <div className="p-4 text-xs text-slate-500 dark:text-slate-400">
+                  {isZh ? '無符合的外部端點。' : 'No external mock operations found.'}
+                </div>
+              ) : (
+                filteredOps.map((op) => {
+                  const opRef = `${op.specFile}#${op.opId}`;
+                  const isSelected = opRef === selectedOpRef;
+                  const chaos = session.mockServer
+                    .listChaosOverrides()
+                    .find((c) => c.key === opRef || c.key === op.opId);
+                  const attempts = session.mockServer.getAttemptCount(opRef);
+                  return (
+                    <button
+                      key={opRef}
+                      type="button"
+                      onClick={() => handleSelectOp(opRef)}
+                      className={`w-full text-left px-3 py-2.5 transition-colors cursor-pointer space-y-1 ${
+                        isSelected
+                          ? 'bg-blue-50/70 dark:bg-blue-950/40 border-l-2 border-blue-600'
+                          : 'hover:bg-slate-50 dark:hover:bg-slate-800/50'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span className="font-mono text-xs font-semibold text-slate-800 dark:text-slate-100 truncate">
+                          {op.opId}
+                        </span>
+                        <span className="text-[10px] font-mono text-slate-500 shrink-0 tabular-nums">
+                          {op.rules.length}R · #{attempts}
+                        </span>
+                      </div>
+                      <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate">
+                        <span className="font-semibold text-blue-700 dark:text-blue-400 mr-1">
+                          {op.method}
+                        </span>
+                        {op.path}
+                      </div>
+                      {chaos && (
+                        <div className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 text-[10px] font-mono font-semibold">
+                          <Zap className="w-2.5 h-2.5" />
+                          <span>
+                            {chaos.mode}
+                            {chaos.httpCode ? `:${chaos.httpCode}` : ''}
+                          </span>
+                        </div>
+                      )}
+                    </button>
+                  );
+                })
+              )}
+            </div>
+
+            {/* Global Chaos Override Bar */}
+            <div className="p-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 space-y-2 shrink-0">
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1">
+                  <Zap className="w-3.5 h-3.5 text-amber-500" />
+                  <span>{isZh ? '全域 Chaos 注入 (*)' : 'Global Chaos (*)'}</span>
+                </span>
+                <span className="font-mono text-[10px] text-amber-700 dark:text-amber-400">
+                  {globalChaos ? globalChaos.mode : 'OFF'}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setChaos('*', 'FORCE_HTTP', { httpCode: 500 })}
+                  className="px-2 py-1 text-[11px] font-medium rounded border border-red-200 dark:border-red-900 bg-white dark:bg-slate-900 text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 cursor-pointer"
+                >
+                  Global 500
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setChaos('*', 'FORCE_DELAY', { delayMs: 1500 })}
+                  className="px-2 py-1 text-[11px] font-medium rounded border border-amber-200 dark:border-amber-900 bg-white dark:bg-slate-900 text-amber-700 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950/40 cursor-pointer"
+                >
+                  Delay 1.5s
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setChaos('*', 'FORCE_BUSINESS_FAIL')}
+                  className="px-2 py-1 text-[11px] font-medium rounded border border-orange-200 dark:border-orange-900 bg-white dark:bg-slate-900 text-orange-700 dark:text-orange-400 hover:bg-orange-50 dark:hover:bg-orange-950/40 cursor-pointer"
+                >
+                  Biz Fail
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    session.mockServer.clearAllChaosOverrides();
+                    onStateMutated();
+                  }}
+                  className="px-2 py-1 text-[11px] font-medium rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                >
+                  {isZh ? '清除全部' : 'Clear All'}
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  session.mockServer.resetAttemptCounters();
+                  onStateMutated();
+                }}
+                className="w-full py-1 text-[11px] text-slate-500 hover:text-slate-800 dark:hover:text-slate-200 cursor-pointer"
+              >
+                {isZh ? '重設所有 #attempt 計數器' : 'Reset All #attempt Counters'}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* TAB PANEL 2: Live Traffic Journal */}
+        {sidebarTab === 'journal' && (
+          <div
+            role="tabpanel"
+            aria-labelledby="mock-sidebar-tab-journal"
+            className="flex-1 flex flex-col min-h-0 overflow-hidden"
+          >
+            {/* Compact Filter & Action Header */}
+            <div className="p-2.5 border-b border-slate-200 dark:border-slate-800 space-y-2 shrink-0 bg-slate-50/40 dark:bg-slate-950/30">
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="search"
+                  value={journalSearch}
+                  onChange={(e) => setJournalSearch(e.target.value)}
+                  placeholder={isZh ? '篩選 opId、路徑、節點、狀態…' : 'Filter opId, path, state, status…'}
+                  className="w-full h-7 pl-7 pr-2 text-xs bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-700 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-600"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-1.5">
+                <select
+                  aria-label={isZh ? '篩選 HTTP 狀態' : 'Filter HTTP status'}
+                  value={journalStatus}
+                  onChange={(e) => setJournalStatus(e.target.value as '' | '2xx' | '4xx' | '5xx')}
+                  className="h-7 px-2 text-[11px] bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-700 rounded-md"
+                >
+                  <option value="">{isZh ? '全部狀態' : 'All Status'}</option>
+                  <option value="2xx">2xx</option>
+                  <option value="4xx">4xx</option>
+                  <option value="5xx">5xx</option>
+                </select>
+                <select
+                  aria-label={isZh ? '篩選流量來源' : 'Filter traffic origin'}
+                  value={journalOrigin}
+                  onChange={(e) =>
+                    setJournalOrigin(e.target.value as '' | TrafficLogEntry['origin'])
+                  }
+                  className="h-7 px-2 text-[11px] bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-700 rounded-md"
+                >
+                  <option value="">{isZh ? '全部來源' : 'All Origins'}</option>
+                  <option value="entry-api">entry-api</option>
+                  <option value="saga-internal">saga-internal</option>
+                  <option value="mock-tester">mock-tester</option>
+                  <option value="scenario-runner">scenario-runner</option>
+                </select>
+              </div>
+
+              <div className="flex items-center justify-between gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    session.updateConfig({ maskPiiInLogs: !maskPii });
+                    onStateMutated();
+                  }}
+                  className={`inline-flex items-center gap-1 px-2 py-1 text-[11px] rounded border cursor-pointer ${
+                    maskPii
+                      ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-300 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300'
+                      : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  {maskPii ? <Shield className="w-3 h-3" /> : <ShieldOff className="w-3 h-3" />}
+                  <span>{isZh ? 'PII 遮罩' : 'PII Mask'}</span>
+                </button>
+
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    disabled={filteredLogs.length === 0}
+                    onClick={handleExportFilteredLogs}
+                    title={isZh ? '匯出目前篩選結果 (JSON)' : 'Export filtered logs (JSON)'}
+                    className="inline-flex items-center gap-1 px-2 py-1 text-[11px] rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 cursor-pointer"
+                  >
+                    <Download className="w-3 h-3" />
+                    <span>{isZh ? '匯出' : 'Export'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={allLogs.length === 0}
+                    onClick={() => {
+                      session.mockServer.clearLogs();
+                      setSelectedLogId(null);
+                      onStateMutated();
+                    }}
+                    className="px-2 py-1 text-[11px] rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 cursor-pointer"
+                  >
+                    {isZh ? '清空' : 'Clear'}
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* Active Global Chaos Awareness Strip */}
+            {globalChaos && (
+              <div className="px-3 py-1.5 bg-amber-50 dark:bg-amber-950/40 border-b border-amber-200 dark:border-amber-900 flex items-center justify-between gap-2 text-[11px] shrink-0">
+                <span className="inline-flex items-center gap-1 font-mono font-semibold text-amber-800 dark:text-amber-300 truncate">
+                  <Zap className="w-3 h-3 shrink-0" />
+                  <span>Chaos: {globalChaos.mode}</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    session.mockServer.clearAllChaosOverrides();
+                    onStateMutated();
+                  }}
+                  className="text-[10px] font-medium text-amber-700 dark:text-amber-300 hover:underline shrink-0 cursor-pointer"
+                >
+                  {isZh ? '清除' : 'Clear'}
+                </button>
+              </div>
+            )}
+
+            {/* Traffic Log Master List */}
+            <div
+              role="listbox"
+              aria-label={isZh ? '即時流量日誌清單' : 'Live traffic journal list'}
+              className="flex-1 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800/80"
+              onKeyDown={(e) => {
+                if (filteredLogs.length === 0) return;
+                if (e.key === 'ArrowDown') {
+                  e.preventDefault();
+                  const nextIdx = Math.min(filteredLogs.length - 1, selectedLogIndex + 1);
+                  setSelectedLogId(filteredLogs[nextIdx].id);
+                } else if (e.key === 'ArrowUp') {
+                  e.preventDefault();
+                  const prevIdx = Math.max(0, selectedLogIndex - 1);
+                  setSelectedLogId(filteredLogs[prevIdx].id);
+                }
+              }}
+            >
+              {filteredLogs.length === 0 ? (
+                <div className="p-6 text-xs text-slate-400 text-center space-y-1">
+                  <div>
+                    {allLogs.length === 0
+                      ? isZh
+                        ? '尚無流量紀錄。'
+                        : 'No traffic entries yet.'
+                      : isZh
+                        ? '無符合篩選條件的流量紀錄。'
+                        : 'No traffic entries match your filters.'}
+                  </div>
+                  {(journalSearch || journalStatus || journalOrigin) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setJournalSearch('');
+                        setJournalStatus('');
+                        setJournalOrigin('');
+                      }}
+                      className="text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                    >
+                      {isZh ? '重設篩選條件' : 'Reset filters'}
+                    </button>
+                  )}
+                </div>
+              ) : (
+                filteredLogs.map((log: TrafficLogEntry) => {
+                  const isSelected = selectedLog?.id === log.id;
+                  const isSuccess = log.responseStatus >= 200 && log.responseStatus < 300;
+                  const hasWarnings = (log.validationWarnings?.length ?? 0) > 0;
+                  return (
+                    <button
+                      key={log.id}
+                      type="button"
+                      role="option"
+                      aria-selected={isSelected}
+                      data-testid={`traffic-log-item-${log.id}`}
+                      onClick={() => setSelectedLogId(log.id)}
+                      className={`w-full text-left px-3 py-2 transition-colors cursor-pointer space-y-1 ${
+                        isSelected
+                          ? 'bg-blue-50/80 dark:bg-blue-950/40 border-l-2 border-blue-600'
+                          : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
+                      }`}
+                    >
+                      {/* Row 1: Status + Timestamp + Latency/Rule */}
+                      <div className="flex items-center justify-between gap-1.5 font-mono text-[11px]">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          {isSuccess ? (
+                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                          ) : (
+                            <XCircle className="w-3.5 h-3.5 text-red-500 shrink-0" />
+                          )}
+                          <span
+                            className={`font-bold tabular-nums ${
+                              isSuccess
+                                ? 'text-emerald-700 dark:text-emerald-400'
+                                : log.responseStatus >= 500
+                                  ? 'text-red-600 dark:text-red-400'
+                                  : 'text-orange-600 dark:text-orange-400'
+                            }`}
+                          >
+                            {log.responseStatus}
+                          </span>
+                          <span
+                            title={formatLogTimeFull(log.timestamp)}
+                            className="inline-flex items-center gap-0.5 text-[10px] text-slate-500 dark:text-slate-400 tabular-nums shrink-0"
+                          >
+                            <Clock className="w-2.5 h-2.5 text-slate-400" />
+                            <span>{formatLogTimeShort(log.timestamp)}</span>
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1.5 text-[10px] text-slate-500 shrink-0 tabular-nums">
+                          {hasWarnings && (
+                            <span title={isZh ? '含契約驗證警告' : 'Has validation warnings'}>
+                              <AlertTriangle className="w-3 h-3 text-amber-500" />
+                            </span>
+                          )}
+                          {log.matchedRuleIndex !== null && (
+                            <span className="text-slate-500 dark:text-slate-400">
+                              R#{log.matchedRuleIndex + 1}
+                            </span>
+                          )}
+                          {log.overrideApplied && (
+                            <span className="text-amber-600 dark:text-amber-400 font-semibold">
+                              {log.overrideApplied}
+                            </span>
+                          )}
+                          <span>{log.latencyMs}ms</span>
+                        </div>
+                      </div>
+
+                      {/* Row 2: Method + Path */}
+                      <div className="font-mono text-[11px] truncate text-slate-800 dark:text-slate-200">
+                        <span className="font-semibold text-blue-700 dark:text-blue-400 mr-1.5">
+                          {log.method}
+                        </span>
+                        <span title={log.path}>{log.path}</span>
+                      </div>
+
+                      {/* Row 3: Origin + Saga State / opId */}
+                      <div className="flex items-center gap-1.5 min-w-0 font-mono text-[10px]">
+                        <span className="px-1 py-0.25 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 shrink-0">
+                          {log.origin}
+                        </span>
+                        {log.sagaStateName ? (
+                          <span className="text-sky-600 dark:text-sky-400 truncate">
+                            @{log.sagaStateName}
+                          </span>
+                        ) : (
+                          log.opId && (
+                            <span className="text-slate-400 dark:text-slate-500 truncate">
+                              {log.opId}
+                            </span>
+                          )
+                        )}
+                      </div>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        )}
       </aside>
 
-      {/* MAIN CONTENT: Rule Chain + Dry-Run Tester + Traffic Journal */}
-      <div className="flex-1 overflow-y-auto p-4 space-y-4">
+      {/* VERTICAL DRAG RESIZE HANDLE */}
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        aria-label={isZh ? '調整左側面板寬度（雙擊重設）' : 'Resize sidebar width (double-click to reset)'}
+        aria-valuenow={sidebarWidth}
+        aria-valuemin={MIN_SIDEBAR_WIDTH}
+        aria-valuemax={MAX_SIDEBAR_WIDTH}
+        tabIndex={0}
+        data-testid="mock-sidebar-resizer"
+        title={isZh ? '拖曳調整寬度（雙擊重設預設寬度）' : 'Drag to resize (double-click to reset)'}
+        onPointerDown={handleStartSidebarResize}
+        onDoubleClick={() => {
+          const next = clampSidebarWidth(DEFAULT_SIDEBAR_WIDTH);
+          setSidebarWidth(next);
+          persistSidebarWidth(next);
+        }}
+        onKeyDown={handleSidebarResizerKeyDown}
+        className={`w-1.5 shrink-0 cursor-col-resize relative group transition-colors focus-visible:outline-none focus-visible:bg-blue-500/60 ${
+          isResizingSidebar
+            ? 'bg-blue-500/60'
+            : 'bg-transparent hover:bg-blue-500/35'
+        }`}
+      >
+        <div
+          className={`absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-1 h-8 rounded-full transition-opacity ${
+            isResizingSidebar
+              ? 'bg-blue-600 opacity-100'
+              : 'bg-slate-400/70 dark:bg-slate-600 opacity-0 group-hover:opacity-100'
+          }`}
+        />
+      </div>
+
+      {/* MAIN CONTENT: Context-aware based on active sidebar tab */}
+      {sidebarTab === 'journal' ? (
+        <TrafficLogInspector
+          log={selectedLog}
+          totalFilteredCount={filteredLogs.length}
+          currentIndex={selectedLogIndex}
+          locale={locale}
+          maskPii={maskPii}
+          canOpenInTester={Boolean(selectedLog && findExternalOpForLog(selectedLog))}
+          onSelectPrev={() => {
+            if (selectedLogIndex > 0) {
+              setSelectedLogId(filteredLogs[selectedLogIndex - 1].id);
+            }
+          }}
+          onSelectNext={() => {
+            if (selectedLogIndex >= 0 && selectedLogIndex < filteredLogs.length - 1) {
+              setSelectedLogId(filteredLogs[selectedLogIndex + 1].id);
+            }
+          }}
+          onOpenInTester={handleOpenLogInTester}
+          onJumpToEndpoint={handleJumpToLogEndpoint}
+        />
+      ) : (
+        <div className="flex-1 min-w-0 overflow-y-auto p-4 space-y-4">
         {selectedOp && (
           <>
             {/* SECTION 1: Rule Chain & Per-Op Chaos */}
@@ -1007,6 +1571,21 @@ export default function ExternalMockServerPanel({
                       <pre className="text-[11px] font-mono text-slate-700 dark:text-slate-300 overflow-x-auto max-h-48">
                         {JSON.stringify(liveTestRes.body, null, 2)}
                       </pre>
+                      {liveTestRes.logId && (
+                        <div className="pt-1 border-t border-slate-200 dark:border-slate-800 flex justify-end">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedLogId(liveTestRes.logId ?? null);
+                              setSidebarTab('journal');
+                            }}
+                            className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-700 dark:text-blue-400 hover:underline cursor-pointer"
+                          >
+                            <span>{isZh ? '在即時流量日誌檢視' : 'Inspect in Live Traffic'}</span>
+                            <ArrowRight className="w-3 h-3" />
+                          </button>
+                        </div>
+                      )}
                     </div>
                   ) : (
                     <div className="h-full min-h-[140px] flex items-center justify-center rounded-md border border-dashed border-slate-200 dark:border-slate-800 text-xs text-slate-400">
@@ -1020,137 +1599,8 @@ export default function ExternalMockServerPanel({
             </section>
           </>
         )}
-
-        {/* SECTION 3: Live Traffic Journal */}
-        <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
-          <div className="px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-xs font-semibold text-slate-900 dark:text-slate-100">
-              <span>{isZh ? '即時流量日誌 (Live Traffic Journal)' : 'Live Traffic Journal'}</span>
-              <span className="font-mono text-[11px] text-slate-500 tabular-nums">
-                ({filteredLogs.length})
-              </span>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-1.5">
-              <input
-                type="search"
-                value={journalSearch}
-                onChange={(e) => setJournalSearch(e.target.value)}
-                placeholder={isZh ? '篩選 opId、路徑、節點…' : 'Filter opId, path, state…'}
-                className="h-7 px-2 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 rounded-md w-44"
-              />
-              <select
-                value={journalStatus}
-                onChange={(e) => setJournalStatus(e.target.value as '' | '2xx' | '4xx' | '5xx')}
-                className="h-7 px-2 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 rounded-md"
-              >
-                <option value="">{isZh ? '全部狀態' : 'All Status'}</option>
-                <option value="2xx">2xx</option>
-                <option value="4xx">4xx</option>
-                <option value="5xx">5xx</option>
-              </select>
-              <button
-                type="button"
-                onClick={() => {
-                  session.updateConfig({ maskPiiInLogs: !maskPii });
-                  onStateMutated();
-                }}
-                className={`inline-flex items-center gap-1 px-2 py-1 text-[11px] rounded border cursor-pointer ${
-                  maskPii
-                    ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-300 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300'
-                    : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
-                }`}
-              >
-                {maskPii ? <Shield className="w-3 h-3" /> : <ShieldOff className="w-3 h-3" />}
-                <span>{isZh ? 'PII 遮罩' : 'PII Mask'}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  session.mockServer.clearLogs();
-                  onStateMutated();
-                }}
-                className="px-2 py-1 text-[11px] rounded border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-              >
-                {isZh ? '清空' : 'Clear'}
-              </button>
-            </div>
-          </div>
-
-          <div className="divide-y divide-slate-100 dark:divide-slate-800 max-h-80 overflow-y-auto">
-            {filteredLogs.length === 0 ? (
-              <div className="p-4 text-xs text-slate-400 text-center">
-                {isZh ? '尚無流量紀錄。' : 'No traffic entries yet.'}
-              </div>
-            ) : (
-              filteredLogs.map((log: TrafficLogEntry) => {
-                const expanded = expandedLogId === log.id;
-                return (
-                  <div key={log.id} className="text-xs">
-                    <button
-                      type="button"
-                      onClick={() => setExpandedLogId(expanded ? null : log.id)}
-                      className="w-full px-3.5 py-2 flex items-center justify-between gap-2 hover:bg-slate-50 dark:hover:bg-slate-800/40 text-left cursor-pointer"
-                    >
-                      <div className="flex items-center gap-2 min-w-0 font-mono">
-                        {log.responseStatus >= 200 && log.responseStatus < 300 ? (
-                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                        ) : (
-                          <XCircle className="w-3.5 h-3.5 text-red-500 shrink-0" />
-                        )}
-                        <span className="font-semibold text-slate-800 dark:text-slate-100">
-                          {log.responseStatus}
-                        </span>
-                        <span className="text-[11px] px-1 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
-                          {log.origin}
-                        </span>
-                        <span className="text-blue-700 dark:text-blue-400 font-semibold">
-                          {log.method}
-                        </span>
-                        <span className="truncate text-slate-700 dark:text-slate-200">
-                          {log.path}
-                        </span>
-                        {log.sagaStateName && (
-                          <span className="text-[10px] text-sky-600 dark:text-sky-400 shrink-0">
-                            @{log.sagaStateName}
-                          </span>
-                        )}
-                      </div>
-                      <div className="flex items-center gap-2 font-mono text-[11px] text-slate-500 shrink-0 tabular-nums">
-                        {log.matchedRuleIndex !== null && <span>R#{log.matchedRuleIndex + 1}</span>}
-                        {log.overrideApplied && (
-                          <span className="text-amber-600">{log.overrideApplied}</span>
-                        )}
-                        <span>{log.latencyMs}ms</span>
-                      </div>
-                    </button>
-                    {expanded && (
-                      <div className="px-4 pb-3 pt-1 grid grid-cols-1 md:grid-cols-2 gap-2.5 bg-slate-50/70 dark:bg-slate-950/60">
-                        <div>
-                          <div className="text-[10px] font-semibold text-slate-500 mb-1">
-                            Request Body
-                          </div>
-                          <pre className="p-2 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-[11px] font-mono overflow-x-auto max-h-40">
-                            {JSON.stringify(log.requestBody, null, 2)}
-                          </pre>
-                        </div>
-                        <div>
-                          <div className="text-[10px] font-semibold text-slate-500 mb-1">
-                            Response Body
-                          </div>
-                          <pre className="p-2 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-[11px] font-mono overflow-x-auto max-h-40">
-                            {JSON.stringify(log.responseBody, null, 2)}
-                          </pre>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                );
-              })
-            )}
-          </div>
-        </section>
-      </div>
+        </div>
+      )}
     </div>
   );
 }
