@@ -2,6 +2,7 @@ import { Locale } from './i18n';
 
 export const SHARED_LOCALE_STORAGE_KEY = 'seata_saga_locale';
 export const SHARED_DARK_MODE_STORAGE_KEY = 'seata_saga_dark_mode';
+export const CANVAS_LOCKED_STORAGE_KEY = 'seata_saga_canvas_locked';
 
 export type DesignerLaunchView = 'canvas' | 'split' | 'json' | 'simulate' | 'project-simulate';
 
@@ -51,6 +52,35 @@ export function writeStoredDarkMode(darkMode: boolean): void {
     window.localStorage.setItem(
       SHARED_DARK_MODE_STORAGE_KEY,
       darkMode ? '1' : '0'
+    );
+  } catch {
+    // Ignore storage failures in restricted sandboxes
+  }
+}
+
+export function parseCanvasLockedValue(raw: string | null): boolean | null {
+  if (raw === '1' || raw === 'true') return true;
+  if (raw === '0' || raw === 'false') return false;
+  return null;
+}
+
+export function readStoredCanvasLocked(): boolean | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    return parseCanvasLockedValue(
+      window.localStorage.getItem(CANVAS_LOCKED_STORAGE_KEY)
+    );
+  } catch {
+    return null;
+  }
+}
+
+export function writeStoredCanvasLocked(locked: boolean): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(
+      CANVAS_LOCKED_STORAGE_KEY,
+      locked ? '1' : '0'
     );
   } catch {
     // Ignore storage failures in restricted sandboxes

@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseDesignerLaunchParams } from './uiPrefs';
+import {
+  parseCanvasLockedValue,
+  parseDesignerLaunchParams,
+} from './uiPrefs';
 
 test('parseDesignerLaunchParams extracts whitelisted template and view parameters safely', () => {
   const allowed = new Set([
@@ -43,4 +46,13 @@ test('parseDesignerLaunchParams extracts whitelisted template and view parameter
   );
 
   assert.deepEqual(parseDesignerLaunchParams('', allowed), {});
+});
+
+test('parseCanvasLockedValue parses stored lock states strictly', () => {
+  assert.equal(parseCanvasLockedValue('1'), true);
+  assert.equal(parseCanvasLockedValue('true'), true);
+  assert.equal(parseCanvasLockedValue('0'), false);
+  assert.equal(parseCanvasLockedValue('false'), false);
+  assert.equal(parseCanvasLockedValue(null), null);
+  assert.equal(parseCanvasLockedValue('unexpected'), null);
 });

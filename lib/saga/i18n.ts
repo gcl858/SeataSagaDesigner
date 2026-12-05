@@ -113,6 +113,10 @@ export const UI_COPY = {
     spotlightSimPriority: '模擬軌跡顯示中（清除模擬後恢復關聯高亮）',
     spotlightShortcuts: '快捷鍵',
     spotlightMoreNodes: '更多節點',
+    canvasLockNodes: '鎖定畫布節點',
+    canvasUnlockNodes: '解除鎖定畫布節點',
+    canvasLockedHint: '已鎖定畫布節點位置：點選節點與連線不會移動位置，點擊解除鎖定 (Shift+L)',
+    canvasUnlockedHint: '鎖定畫布節點位置：啟用後點選節點與連線不會移動位置 (Shift+L)',
   },
   en: {
     brand: 'Seata Saga Designer',
@@ -226,5 +230,9 @@ export const UI_COPY = {
     spotlightSimPriority: 'Simulation trace active (reset simulation to resume spotlight)',
     spotlightShortcuts: 'Shortcuts',
     spotlightMoreNodes: 'More states',
+    canvasLockNodes: 'Lock canvas nodes',
+    canvasUnlockNodes: 'Unlock canvas nodes',
+    canvasLockedHint: 'Canvas nodes locked: clicking nodes & edges will not move them — click to unlock (Shift+L)',
+    canvasUnlockedHint: 'Lock canvas nodes: prevent nodes & edges from moving when clicked (Shift+L)',
   },
 } as const;

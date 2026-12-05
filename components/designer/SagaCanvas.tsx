@@ -23,6 +23,8 @@ import {
   FolderOpen,
   Pin,
   CircleDot,
+  Lock,
+  Unlock,
 } from 'lucide-react';
 import {
   EdgeAnchorOverride,
@@ -51,6 +53,12 @@ import {
 } from '@/lib/saga/relationHighlight';
 import CanvasRelationBar from './CanvasRelationBar';
 import CanvasSpotlightControl from './CanvasSpotlightControl';
+import {
+  canResetEdgeAnchor,
+  canStartEdgeAnchorDrag,
+  canStartNodeDrag,
+  computeDraggedNodePosition,
+} from '@/lib/saga/canvasInteraction';
 
 export interface CanvasFocusRequest {
   kind: 'node' | 'edge';
@@ -100,6 +108,8 @@ interface SagaCanvasProps {
   simBreakpoints?: ReadonlySet<string>;
   simOverriddenNodeIds?: ReadonlySet<string>;
   onToggleSimBreakpoint?: (nodeId: string) => void;
+  canvasLocked?: boolean;
+  onToggleCanvasLock?: () => void;
 }
 
 export default function SagaCanvas({
@@ -139,6 +149,8 @@ export default function SagaCanvas({
   simBreakpoints,
   simOverriddenNodeIds,
   onToggleSimBreakpoint,
+  canvasLocked = false,
+  onToggleCanvasLock,
 }: SagaCanvasProps) {
   const t = UI_COPY[locale];
   const containerRef = useRef<HTMLDivElement>(null);
@@ -399,6 +411,7 @@ export default function SagaCanvas({
 
     const handleMouseMove = (e: MouseEvent) => {
       if (draggingCatchAnchor) {
+        if (canvasLocked) return;
         const dist = Math.hypot(
           e.clientX - draggingCatchAnchor.startClientX,
           e.clientY - draggingCatchAnchor.startClientY
@@ -413,14 +426,22 @@ export default function SagaCanvas({
           onUpdateEdgeAnchor(draggingCatchAnchor.edgeId, nextAnchor, false);
         }
       } else if (draggingNode) {
-        const dx = (e.clientX - draggingNode.startClientX) / zoom;
-        const dy = (e.clientY - draggingNode.startClientY) / zoom;
-        if (!draggingNode.moved && Math.hypot(dx, dy) > 3) {
+        const nextPos = computeDraggedNodePosition({
+          origX: draggingNode.origX,
+          origY: draggingNode.origY,
+          startClientX: draggingNode.startClientX,
+          startClientY: draggingNode.startClientY,
+          clientX: e.clientX,
+          clientY: e.clientY,
+          zoom,
+          alreadyMoved: draggingNode.moved,
+          canvasLocked,
+        });
+        if (!nextPos.moved) return;
+        if (!draggingNode.moved) {
           setDraggingNode((prev) => (prev ? { ...prev, moved: true } : null));
         }
-        const snappedX = Math.round((draggingNode.origX + dx) / 10) * 10;
-        const snappedY = Math.round((draggingNode.origY + dy) / 10) * 10;
-        onMoveNode(draggingNode.id, snappedX, snappedY, false);
+        onMoveNode(draggingNode.id, nextPos.x, nextPos.y, false);
       } else if (panning) {
         setPan({
           x: panning.origPanX + (e.clientX - panning.startClientX),
@@ -434,27 +455,38 @@ export default function SagaCanvas({
 
     const handleMouseUp = (e: MouseEvent) => {
       if (draggingCatchAnchor) {
-        const dist = Math.hypot(
-          e.clientX - draggingCatchAnchor.startClientX,
-          e.clientY - draggingCatchAnchor.startClientY
-        );
-        if ((draggingCatchAnchor.moved || dist > 3) && onUpdateEdgeAnchor) {
-          const sourceNode = nodeMap.get(draggingCatchAnchor.sourceId);
-          if (sourceNode) {
-            const pt = screenToCanvas(e.clientX, e.clientY);
-            const nextAnchor = projectPointToNodePerimeter(sourceNode, pt);
-            onUpdateEdgeAnchor(draggingCatchAnchor.edgeId, nextAnchor, true);
+        if (!canvasLocked) {
+          const dist = Math.hypot(
+            e.clientX - draggingCatchAnchor.startClientX,
+            e.clientY - draggingCatchAnchor.startClientY
+          );
+          if ((draggingCatchAnchor.moved || dist > 3) && onUpdateEdgeAnchor) {
+            const sourceNode = nodeMap.get(draggingCatchAnchor.sourceId);
+            if (sourceNode) {
+              const pt = screenToCanvas(e.clientX, e.clientY);
+              const nextAnchor = projectPointToNodePerimeter(sourceNode, pt);
+              onUpdateEdgeAnchor(draggingCatchAnchor.edgeId, nextAnchor, true);
+            }
           }
         }
         setDraggingCatchAnchor(null);
       }
       if (draggingNode) {
-        if (draggingNode.moved) {
-          const dx = (e.clientX - draggingNode.startClientX) / zoom;
-          const dy = (e.clientY - draggingNode.startClientY) / zoom;
-          const snappedX = Math.round((draggingNode.origX + dx) / 10) * 10;
-          const snappedY = Math.round((draggingNode.origY + dy) / 10) * 10;
-          onMoveNode(draggingNode.id, snappedX, snappedY, true);
+        if (!canvasLocked && draggingNode.moved) {
+          const nextPos = computeDraggedNodePosition({
+            origX: draggingNode.origX,
+            origY: draggingNode.origY,
+            startClientX: draggingNode.startClientX,
+            startClientY: draggingNode.startClientY,
+            clientX: e.clientX,
+            clientY: e.clientY,
+            zoom,
+            alreadyMoved: true,
+            canvasLocked,
+          });
+          if (nextPos.moved) {
+            onMoveNode(draggingNode.id, nextPos.x, nextPos.y, true);
+          }
         }
         setDraggingNode(null);
       }
@@ -491,6 +523,7 @@ export default function SagaCanvas({
     draggingNode,
     panning,
     connectingFrom,
+    canvasLocked,
     zoom,
     graph.nodes,
     nodeMap,
@@ -555,14 +588,16 @@ export default function SagaCanvas({
 
     cancelPanAnimation();
     onSelectNode(node.id);
-    setDraggingNode({
-      id: node.id,
-      startClientX: e.clientX,
-      startClientY: e.clientY,
-      origX: node.x,
-      origY: node.y,
-      moved: false,
-    });
+    if (canStartNodeDrag({ mode, canvasLocked })) {
+      setDraggingNode({
+        id: node.id,
+        startClientX: e.clientX,
+        startClientY: e.clientY,
+        origX: node.x,
+        origY: node.y,
+        moved: false,
+      });
+    }
   };
 
   const startPortConnection = (
@@ -728,6 +763,7 @@ export default function SagaCanvas({
     <div
       ref={containerRef}
       data-testid="saga-canvas"
+      data-canvas-locked={canvasLocked ? 'true' : 'false'}
       onMouseDown={handleCanvasMouseDown}
       onWheel={handleWheel}
       onDragOver={(e) => e.preventDefault()}
@@ -1211,7 +1247,11 @@ export default function SagaCanvas({
                       e.stopPropagation();
                       if (mode === 'select') onSelectNode(node.id);
                     }}
-                    className={`w-full h-full rounded-full flex items-center justify-center bg-white dark:bg-slate-900 shadow-xs transition-shadow cursor-grab active:cursor-grabbing focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
+                    className={`w-full h-full rounded-full flex items-center justify-center bg-white dark:bg-slate-900 shadow-xs transition-shadow ${
+                      canvasLocked
+                        ? 'cursor-pointer'
+                        : 'cursor-grab active:cursor-grabbing'
+                    } focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
                       node.type === 'StartState'
                         ? 'border-2 border-emerald-600 dark:border-emerald-400'
                         : node.type === 'Succeed'
@@ -1248,7 +1288,11 @@ export default function SagaCanvas({
                     e.stopPropagation();
                     if (mode === 'select') onSelectNode(node.id);
                   }}
-                  className="w-full h-full flex items-center justify-center relative cursor-grab active:cursor-grabbing focus-visible:outline-none"
+                  className={`w-full h-full flex items-center justify-center relative ${
+                    canvasLocked
+                      ? 'cursor-pointer'
+                      : 'cursor-grab active:cursor-grabbing'
+                  } focus-visible:outline-none`}
                 >
                   {isNodePulseTarget && (
                     <span
@@ -1306,7 +1350,11 @@ export default function SagaCanvas({
                       onOpenSubStateMachine(node.id);
                     }
                   }}
-                  className={`w-full h-full rounded-xl px-3 py-2 text-left flex flex-col justify-between shadow-xs transition-shadow cursor-grab active:cursor-grabbing focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
+                  className={`w-full h-full rounded-xl px-3 py-2 text-left flex flex-col justify-between shadow-xs transition-shadow ${
+                    canvasLocked
+                      ? 'cursor-pointer'
+                      : 'cursor-grab active:cursor-grabbing'
+                  } focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
                     node.isForCompensation
                       ? 'bg-indigo-50/80 dark:bg-indigo-950/50 border-2 border-dashed border-indigo-500 dark:border-indigo-400'
                       : node.type === 'ScriptTask'
@@ -1365,14 +1413,18 @@ export default function SagaCanvas({
               {/* Dynamic 360° Attached Catch Boundary Markers (draggable along node perimeter) */}
               {nodeCatchAnchors.map(({ edge, anchor }) => {
                 const isCatchSelected = selectedEdgeId === edge.id;
-                const isCatchDragging = draggingCatchAnchor?.edgeId === edge.id;
+                const isCatchDragging =
+                  !canvasLocked && draggingCatchAnchor?.edgeId === edge.id;
                 const isCatchDimmed =
                   relationHighlight.active &&
                   !relationHighlight.edgeHighlights.has(edge.id);
                 const targetNode = nodeMap.get(edge.target);
                 const targetLabel = targetNode?.name ?? edge.target;
-                const tooltipText =
-                  locale === 'zh-TW'
+                const tooltipText = canvasLocked
+                  ? locale === 'zh-TW'
+                    ? `Catch → ${targetLabel}（已鎖定畫布節點，點選僅檢視連線屬性不會移動位置）`
+                    : `Catch → ${targetLabel} (canvas locked — click to inspect without moving)`
+                  : locale === 'zh-TW'
                     ? `Catch → ${targetLabel}（沿節點邊緣拖曳調整位置，雙擊恢復自動 360° 追蹤）`
                     : `Catch → ${targetLabel} (drag along border to reposition, double-click to reset to auto)`;
 
@@ -1394,7 +1446,13 @@ export default function SagaCanvas({
                     onMouseDown={(ev) => {
                       ev.stopPropagation();
                       onSelectEdge(edge.id);
-                      if (mode === 'select' && onUpdateEdgeAnchor) {
+                      if (
+                        canStartEdgeAnchorDrag({
+                          mode,
+                          canvasLocked,
+                          hasHandler: Boolean(onUpdateEdgeAnchor),
+                        })
+                      ) {
                         setDraggingCatchAnchor({
                           edgeId: edge.id,
                           sourceId: node.id,
@@ -1411,9 +1469,20 @@ export default function SagaCanvas({
                     onDoubleClick={(ev) => {
                       ev.stopPropagation();
                       setDraggingCatchAnchor(null);
-                      onUpdateEdgeAnchor?.(edge.id, undefined, true);
+                      if (
+                        canResetEdgeAnchor({
+                          canvasLocked,
+                          hasHandler: Boolean(onUpdateEdgeAnchor),
+                        })
+                      ) {
+                        onUpdateEdgeAnchor?.(edge.id, undefined, true);
+                      }
                     }}
-                    className={`absolute z-20 w-5 h-5 rounded-full flex items-center justify-center transition-[box-shadow,opacity,transform] cursor-grab active:cursor-grabbing focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
+                    className={`absolute z-20 w-5 h-5 rounded-full flex items-center justify-center transition-[box-shadow,opacity,transform] ${
+                      canvasLocked
+                        ? 'cursor-pointer'
+                        : 'cursor-grab active:cursor-grabbing'
+                    } focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
                       isCatchDimmed ? 'opacity-25' : ''
                     } ${
                       isCatchSelected || isCatchDragging
@@ -1743,7 +1812,41 @@ export default function SagaCanvas({
             />
           )}
 
-        <div className="flex items-center gap-1 p-1 rounded-lg bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-800 shadow-xs">
+        <div
+          onMouseDown={(e) => e.stopPropagation()}
+          className="flex items-center gap-1 p-1 rounded-lg bg-white/95 dark:bg-slate-900/95 border border-slate-200 dark:border-slate-800 shadow-xs backdrop-blur-xs"
+        >
+          {onToggleCanvasLock && (
+            <>
+              <button
+                type="button"
+                data-testid="btn-toggle-canvas-lock"
+                aria-pressed={canvasLocked}
+                aria-label={canvasLocked ? t.canvasUnlockNodes : t.canvasLockNodes}
+                title={canvasLocked ? t.canvasLockedHint : t.canvasUnlockedHint}
+                onClick={() => {
+                  setDraggingNode(null);
+                  setDraggingCatchAnchor(null);
+                  onToggleCanvasLock();
+                }}
+                className={`p-1.5 rounded transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
+                  canvasLocked
+                    ? 'bg-amber-100 dark:bg-amber-950/70 text-amber-700 dark:text-amber-300 ring-1 ring-amber-300/90 dark:ring-amber-700/80 hover:bg-amber-200/80 dark:hover:bg-amber-900/70'
+                    : 'hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200'
+                }`}
+              >
+                {canvasLocked ? (
+                  <Lock className="w-3.5 h-3.5" />
+                ) : (
+                  <Unlock className="w-3.5 h-3.5" />
+                )}
+              </button>
+              <span
+                aria-hidden="true"
+                className="w-px h-4 bg-slate-200 dark:bg-slate-700 mx-0.5"
+              />
+            </>
+          )}
           <button
             type="button"
             onClick={() =>

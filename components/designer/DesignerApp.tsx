@@ -78,8 +78,10 @@ import {
 import { Locale, UI_COPY } from '@/lib/saga/i18n';
 import {
   parseDesignerLaunchParams,
+  readStoredCanvasLocked,
   readStoredDarkMode,
   readStoredLocale,
+  writeStoredCanvasLocked,
   writeStoredDarkMode,
   writeStoredLocale,
 } from '@/lib/saga/uiPrefs';
@@ -351,6 +353,7 @@ export default function DesignerApp() {
     useState<boolean>(true);
   const [pinnedRelationAnchor, setPinnedRelationAnchor] =
     useState<RelationHighlightAnchor | null>(null);
+  const [canvasLocked, setCanvasLocked] = useState<boolean>(false);
   const [isFileDragOver, setIsFileDragOver] = useState<boolean>(false);
   const [importedBundleSummary, setImportedBundleSummary] =
     useState<ImportedBundleResult | null>(null);
@@ -465,6 +468,10 @@ export default function DesignerApp() {
         );
         if (savedRelFlow === '0') {
           setRelationFlowAnimated(false);
+        }
+        const savedCanvasLocked = readStoredCanvasLocked();
+        if (savedCanvasLocked !== null) {
+          setCanvasLocked(savedCanvasLocked);
         }
 
         // Restore shared Locale & Dark Mode preferences (unless overridden by VS Code embed params)
@@ -903,6 +910,23 @@ export default function DesignerApp() {
     });
   }, [locale, showNotice]);
 
+  const handleToggleCanvasLock = useCallback(() => {
+    setCanvasLocked((prev) => {
+      const next = !prev;
+      writeStoredCanvasLocked(next);
+      showNotice(
+        next
+          ? locale === 'zh-TW'
+            ? '已鎖定畫布節點位置（點選節點與連線不會移動位置）'
+            : 'Canvas node positions locked (clicking nodes & edges will not move them)'
+          : locale === 'zh-TW'
+            ? '已解除畫布節點鎖定（可拖曳調整節點與連線位置）'
+            : 'Canvas nodes unlocked (drag nodes & catch anchors freely)'
+      );
+      return next;
+    });
+  }, [locale, showNotice]);
+
   const handleChangeRelationScope = useCallback(
     (nextScope: RelationHighlightScope) => {
       setRelationHighlightScope(nextScope);
@@ -996,7 +1020,10 @@ export default function DesignerApp() {
       } else if (!e.ctrlKey && !e.metaKey && !e.altKey && lowerKey === 'h') {
         e.preventDefault();
         handleToggleRelationHighlight();
-      } else if (!e.ctrlKey && !e.metaKey && !e.altKey && lowerKey === 'l') {
+      } else if (!e.ctrlKey && !e.metaKey && !e.altKey && e.shiftKey && lowerKey === 'l') {
+        e.preventDefault();
+        handleToggleCanvasLock();
+      } else if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && lowerKey === 'l') {
         if (relationHighlightEnabled) {
           e.preventDefault();
           handleChangeRelationScope(
@@ -1030,6 +1057,7 @@ export default function DesignerApp() {
     handleReturnToParent,
     workspace.navStack.length,
     handleToggleRelationHighlight,
+    handleToggleCanvasLock,
     handleChangeRelationScope,
     handleTogglePinRelation,
     handleClearRelationFocus,
@@ -1126,6 +1154,7 @@ export default function DesignerApp() {
 
   const handleMoveNode = useCallback(
     (nodeId: string, x: number, y: number, commit: boolean) => {
+      if (canvasLocked) return;
       if (commit) {
         commitGraph((prev) => ({
           ...prev,
@@ -1140,7 +1169,7 @@ export default function DesignerApp() {
         );
       }
     },
-    [commitGraph]
+    [canvasLocked, commitGraph]
   );
 
   const handleConnectNodes = useCallback(
@@ -1346,6 +1375,7 @@ export default function DesignerApp() {
       anchor: EdgeAnchorOverride | undefined,
       commit: boolean
     ) => {
+      if (canvasLocked) return;
       const applyAnchor = (g: SagaGraph): SagaGraph => ({
         ...g,
         edges: g.edges.map((e) => {
@@ -1364,7 +1394,7 @@ export default function DesignerApp() {
         setWorkspace((prev) => updateActiveGraphTransient(prev, applyAnchor));
       }
     },
-    [commitGraph]
+    [canvasLocked, commitGraph]
   );
 
   const handleDeleteEdge = useCallback(
@@ -3320,6 +3350,8 @@ export default function DesignerApp() {
               onTogglePinRelation={handleTogglePinRelation}
               onJumpToRelationNode={handleJumpToRelationNode}
               onClearRelationFocus={handleClearRelationFocus}
+              canvasLocked={canvasLocked}
+              onToggleCanvasLock={handleToggleCanvasLock}
               isSimulationMode={activeView === 'simulate'}
               simDimUnvisited={simDimUnvisited}
               simBreakpoints={activeMachineBreakpoints}
