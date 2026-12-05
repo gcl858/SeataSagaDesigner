@@ -60,6 +60,21 @@ Choices:
 Default: Fail
 ```
 
+## Feature 專案資料夾標準結構（專案模擬與 Spring Boot 匯出）
+
+欲將完整微服務 Feature 載入「專案模擬」並一鍵匯出為純 Java Spring Boot 多模組專案，建議遵循以下標準目錄約定（以內建標竿 examples/features/omni-cash-transaction/ 為範例）：
+
+| 目錄 / 檔案路徑 | 必要程度 | 用途與在匯出專案中的角色 |
+| --- | --- | --- |
+| feature.yaml | 建議提供 | 宣告 Feature ID、版本、入口 API 映射、業務鍵策略與子流程元資料。 |
+| specs/internal/*.yaml | 必要 | 定義對外暴露的 OpenAPI 3 入口 API（供 Entry Gateway 表單與 Spring REST Controller / DTO 生成）。 |
+| specs/external/*.yaml | 選填 | 定義下游外部主機 OpenAPI 3 規格（供外部 Mock Server 與強型別 RestClient 生成）。 |
+| specs/external/_mocks/*.rules.yaml | 選填 | 宣告各外部主機的 SpringEL 條件回應規則（同時驅動瀏覽器 Mock 與選配 mock-server-app）。 |
+| statelang/*.saga.yaml | 必要 | 設計期與模擬期的 Seata Saga 父／子流程定義（轉譯器降階為純 Java @Service 編排，不依賴狀態機引擎）。 |
+| services/*.java / *.mock.js | 選填 | 自訂業務規則驗證器：.mock.js 供瀏覽器沙箱模擬；.java 於匯出時自動適配 package 與 SPI 納入編譯。 |
+| reconciliation/profiles/*.yaml & db/*.sql | 選填 | 對帳設定檔與資料庫 View 腳本（保留原相對目錄匯出至 Feature 資源目錄）。 |
+| tests/scenarios.yaml | 建議提供 | 自動化 E2E 劇本與斷言（於模擬器批次跑測，並自動轉譯為 JUnit 5 + MockMvc 整合測試）。 |
+
 ## 伺服器環境變數與 GitHub Pages 部署設定
 
 自架 Next.js 伺服器啟用 MiniMax AI 語意排版，或透過 GitHub Actions 建置 GitHub Pages 靜態網站時，請依下表設定伺服器端環境變數（所有金鑰僅存於伺服器端，絕不暴露至瀏覽器）：

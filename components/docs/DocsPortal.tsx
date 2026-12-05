@@ -44,21 +44,21 @@ import { withBasePath } from '@/lib/basePath';
 import ArchitectureDiagram from './ArchitectureDiagrams';
 
 const QUICK_SEARCH_TOPICS_ZH = [
+  '專案模擬',
+  'Spring Boot',
+  '基底分離',
+  'Mock Server',
   '關聯聚焦',
-  'PNG 2x',
-  'Catch 錨點',
-  '偏好預設集',
   'SubStateMachine',
-  '18090',
 ];
 
 const QUICK_SEARCH_TOPICS_EN = [
+  'Project Simulator',
+  'Spring Boot',
+  'Platform Base',
+  'Mock Server',
   'Spotlight',
-  'PNG 2x',
-  'sourceAnchor',
-  'Presets',
   'SubStateMachine',
-  '18090',
 ];
 
 function escapeRegex(str: string): string {
@@ -508,7 +508,7 @@ export default function DocsPortal() {
 
   const buildDesignerHref = (action: {
     templateId?: string;
-    view?: 'canvas' | 'split' | 'json' | 'simulate';
+    view?: 'canvas' | 'split' | 'json' | 'simulate' | 'project-simulate';
   }): string => {
     const params = new URLSearchParams();
     if (action.templateId) params.set('template', action.templateId);
@@ -682,7 +682,7 @@ export default function DocsPortal() {
           </Link>
         </div>
 
-        {/* Zone 2: 4 concise single-line navigation links */}
+        {/* Zone 2: Concise single-line navigation links */}
         <nav
           aria-label="Documentation primary navigation"
           className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600 dark:text-slate-300"
@@ -706,14 +706,25 @@ export default function DocsPortal() {
           </button>
           <button
             type="button"
-            onClick={() => handleSelectChapter('06-auto-layout-and-ai')}
+            onClick={() => handleSelectChapter('11-project-simulator')}
             className={`transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              activeChapter.slug === '06-auto-layout-and-ai'
+              activeChapter.slug === '11-project-simulator'
                 ? 'text-blue-700 dark:text-blue-400 font-semibold'
                 : 'hover:text-slate-900 dark:hover:text-white'
             }`}
           >
-            {isZh ? '排版與 AI' : 'Layout & AI'}
+            {isZh ? '專案模擬' : 'Project Sim'}
+          </button>
+          <button
+            type="button"
+            onClick={() => handleSelectChapter('12-project-codegen-export')}
+            className={`transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              activeChapter.slug === '12-project-codegen-export'
+                ? 'text-blue-700 dark:text-blue-400 font-semibold'
+                : 'hover:text-slate-900 dark:hover:text-white'
+            }`}
+          >
+            {isZh ? 'Spring Boot 匯出' : 'Spring Boot Export'}
           </button>
           <button
             type="button"

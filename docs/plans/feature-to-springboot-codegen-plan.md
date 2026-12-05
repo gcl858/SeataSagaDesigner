@@ -1,6 +1,6 @@
 # 「專案模擬」Feature 專案轉譯獨立程式碼專案（Java Spring Boot／擴充 .NET）建置規劃書
 
-> **文件版本**：v1.0（架構與建置規劃稿 — 尚未進入實作階段）  
+> **文件版本**：v1.1（已完成實作與自動化驗證 — 操作說明請見 [12. 純 Java Spring Boot 專案匯出工作台](../12-project-codegen-export.md)）  
 > **適用系統**：Apache Seata Saga State Machine Designer —「專案模擬（Project Simulator）」工作台  
 > **核心目標**：將任意符合規範的 Feature 專案資料夾（以 `examples/features/omni-cash-transaction` 為標竿）一鍵轉譯為**獨立可編譯、可執行、可通過 E2E 測試的純 Java Spring Boot 專案（無狀態機引擎依賴）**，並以**「基底平台（Platform Base）＋可插拔 Feature 模組（Feature Module）」分離架構**與**多目標 IR 編譯器設計**，原生支援未來持續掛載新 Feature 與擴充 **.NET（ASP.NET Core）** 目標語言。
 

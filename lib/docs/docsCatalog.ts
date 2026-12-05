@@ -1,5 +1,9 @@
 import { Locale } from '../saga/i18n';
 import { buildZipArchive, ZipEntryInput } from '../saga/zipBuilder';
+import {
+  PROJECT_SIM_CHAPTERS_EN,
+  PROJECT_SIM_CHAPTERS_ZH,
+} from './projectSimChapters';
 
 export type ArchitectureDiagramId =
   | 'saga-lifecycle'
@@ -7,7 +11,9 @@ export type ArchitectureDiagramId =
   | 'submachine-stack'
   | 'vscode-bridge'
   | 'layout-routing-pipeline'
-  | 'relation-spotlight-flow';
+  | 'relation-spotlight-flow'
+  | 'project-simulator-architecture'
+  | 'codegen-ir-pipeline';
 
 export interface DocFigure {
   src: string;
@@ -37,7 +43,7 @@ export interface DocTryAction {
   label: string;
   description: string;
   templateId?: string;
-  view?: 'canvas' | 'split' | 'json' | 'simulate';
+  view?: 'canvas' | 'split' | 'json' | 'simulate' | 'project-simulate';
 }
 
 export interface DocSection {
@@ -110,7 +116,7 @@ const CHAPTERS_ZH: DocChapter[] = [
         id: 'workspace-anatomy',
         heading: '四區域桌面工程工作區導覽',
         paragraphs: [
-          'Seata Saga State Machine Designer 採用精密桌面工程版面，將視覺化流程設計、屬性檢查、JSON/YAML 雙向同步、關聯聚焦追蹤、高解析圖表匯出、五層自動／AI 排版與 LIFO 補償模擬整合於單一工作區。',
+          'Seata Saga State Machine Designer 採用精密桌面工程版面，將視覺化流程設計、屬性檢查、JSON/YAML 雙向同步、關聯聚焦追蹤、高解析圖表匯出、五層自動／AI 排版、LIFO 補償模擬、完整 Feature 專案模擬（Project Simulator），以及純 Java Spring Boot 多模組程式碼匯出工作台整合於單一工作區。',
           '首次開啟應用程式時，系統會自動載入 Apache Seata 官方經典範例 reduceInventoryAndBalance（庫存與餘額扣減），讓您直接檢視正向任務、Choice 條件閘道、Catch 例外捕獲與補償綁定拓樸。語系（繁體中文／English）與深淺色主題皆會自動記憶並與說明文件頁即時同步。',
         ],
         figures: [
@@ -123,7 +129,7 @@ const CHAPTERS_ZH: DocChapter[] = [
               {
                 label: '頂部導覽列',
                 detail:
-                  '切換「畫布設計」、「雙欄同步」、「JSON / YAML」、「執行模擬」與「說明文件」，右側提供主要「匯出拆分包 (JSON/YAML)」快捷按鈕（切換為相容單檔模式時自動改為單檔匯出）。',
+                  '切換「畫布設計」、「雙欄同步」、「JSON / YAML」、「執行模擬」、「專案模擬（含純 Java Spring Boot 匯出）」、「說明文件」與「維運工作台」，右側提供主要「匯出拆分包 (JSON/YAML)」快捷按鈕（切換為相容單檔模式時自動改為單檔匯出）。',
               },
               {
                 label: '工作列',
@@ -919,6 +925,26 @@ Default: Fail`,
         },
       },
       {
+        id: 'feature-project-structure',
+        heading: 'Feature 專案資料夾標準結構（專案模擬與 Spring Boot 匯出）',
+        paragraphs: [
+          '欲將完整微服務 Feature 載入「專案模擬」並一鍵匯出為純 Java Spring Boot 多模組專案，建議遵循以下標準目錄約定（以內建標竿 examples/features/omni-cash-transaction/ 為範例）：',
+        ],
+        table: {
+          headers: ['目錄 / 檔案路徑', '必要程度', '用途與在匯出專案中的角色'],
+          rows: [
+            ['feature.yaml', '建議提供', '宣告 Feature ID、版本、入口 API 映射、業務鍵策略與子流程元資料。'],
+            ['specs/internal/*.yaml', '必要', '定義對外暴露的 OpenAPI 3 入口 API（供 Entry Gateway 表單與 Spring REST Controller / DTO 生成）。'],
+            ['specs/external/*.yaml', '選填', '定義下游外部主機 OpenAPI 3 規格（供外部 Mock Server 與強型別 RestClient 生成）。'],
+            ['specs/external/_mocks/*.rules.yaml', '選填', '宣告各外部主機的 SpringEL 條件回應規則（同時驅動瀏覽器 Mock 與選配 mock-server-app）。'],
+            ['statelang/*.saga.yaml', '必要', '設計期與模擬期的 Seata Saga 父／子流程定義（轉譯器降階為純 Java @Service 編排，不依賴狀態機引擎）。'],
+            ['services/*.java / *.mock.js', '選填', '自訂業務規則驗證器：.mock.js 供瀏覽器沙箱模擬；.java 於匯出時自動適配 package 與 SPI 納入編譯。'],
+            ['reconciliation/profiles/*.yaml & db/*.sql', '選填', '對帳設定檔與資料庫 View 腳本（保留原相對目錄匯出至 Feature 資源目錄）。'],
+            ['tests/scenarios.yaml', '建議提供', '自動化 E2E 劇本與斷言（於模擬器批次跑測，並自動轉譯為 JUnit 5 + MockMvc 整合測試）。'],
+          ],
+        },
+      },
+      {
         id: 'env-and-deployment',
         heading: '伺服器環境變數與 GitHub Pages 部署設定',
         paragraphs: [
@@ -1022,21 +1048,55 @@ Default: Fail`,
         },
       },
       {
+        id: 'project-sim-and-codegen-faq',
+        heading: '專案模擬與純 Java Spring Boot 匯出常見問題',
+        paragraphs: [
+          '針對「專案模擬」端對端驗證與「純 Java Spring Boot 匯出工作台」基底分離演進，常見問題與建議做法如下：',
+        ],
+        table: {
+          headers: ['常見問題', '建議解決方式'],
+          rows: [
+            [
+              '匯出的 Spring Boot 專案還需要安裝 Seata Server 或狀態機引擎嗎？',
+              '完全不需要。轉譯器已將 Saga 控制流圖直接降階為結構化純 Java @Service 編排與 LIFO CompensationScope，不含任何 seata-saga 套件相依，並附上 ArchUnit 測試自動守護零狀態機依賴。',
+            ],
+            [
+              '既有企業基底專案要加入第 2、第 3 個新 Feature，會覆蓋原本的基底或既有 Feature 嗎？',
+              '不會。於匯出工作台選擇「僅匯出 Feature 模組」，透過「基底合併 Diff」選擇本機資料夾（或執行隨附的 register-feature.sh / .ps1 腳本），系統只會於 @codegen 標記區段內增量掛載新模組，既有基底與其他 Feature 零異動。',
+            ],
+            [
+              '規格修改後重新匯出同一個 Feature，會不會覆蓋我們手寫的客製邏輯？',
+              '系統採用 Generation Gap Pattern 與 .codegen-manifest.json（SHA-256 雜湊）雙重防護：所有客製邏輯請撰寫於 *FlowHooks.java（預設永久保留不覆寫），其他檔案若偵測到人工修改也會標示為衝突並要求明確確認。',
+            ],
+            [
+              '為什麼在雲端預覽或 GitHub Pages 的「本機編譯驗證」分頁看不到可點擊的 mvn test 按鈕？',
+              '純靜態主機或未預裝 JDK／Maven 的容器無法直接在伺服器內執行 Maven，這是正常保護行為。請直接下載完整專案 ZIP，於本機依分頁提供的 unzip 與 mvn test 指令編譯驗證即可。',
+            ],
+            [
+              'Feature 資料夾內同時有 .mock.js 與 .java 業務驗證器時會怎麼處理？',
+              '「專案模擬」在瀏覽器端執行 .mock.js 沙箱模擬；「匯出專案」則會自動偵測並適配真實的 .java 檔案（修正 package 與 platform-spi import）直接納入 Feature 模組編譯。若專案只有 .mock.js，則會產出強型別 Java 骨架與遷移指引。',
+            ],
+          ],
+        },
+      },
+      {
         id: 'team-best-practices',
         heading: '團隊導入 Apache Seata Saga 設計器最佳實務清單',
         paragraphs: [
-          '建議開發團隊在日常分散式事務建模與版本控制流程中落實以下 5 項規範，最大化開發效率與線上手術級可維護性：',
+          '建議開發團隊在日常分散式事務建模、專案模擬與純 Java 微服務交付流程中落實以下 6 項規範：',
         ],
         steps: [
-          '一律採「拆分雙檔」納入 Git 版控：正式微服務僅讀取純淨的 *.saga.yaml／*.saga.json，視覺座標與手動 Catch 錨點獨立存放於 *.layout.yaml，讓業務變更與畫面微調在 Pull Request 中壁壘分明。',
+          '一律採「拆分雙檔」納入 Git 版控：正式流程僅讀取純淨的 *.saga.yaml／*.saga.json，視覺座標與手動 Catch 錨點獨立存放於 *.layout.yaml，讓業務變更與畫面微調在 Pull Request 中壁壘分明。',
           '每個正向 ServiceTask 均明確配置 CompensateState、Status Mapping 與 Catch：善用懸浮工具列一鍵建立補償任務，並在提交前確認底部驗證抽屜為 0 錯誤、0 警告。',
           '超過 12 個狀態的複雜交易拆分為多層 SubStateMachine：按業務子領域切分並利用多檔父子專案包（.zip）同步交付，搭配關聯聚焦（L 切換全路徑）進行跨分支審查。',
+          '以完整 Feature 資料夾維護 OpenAPI、Mock 規則與 scenarios.yaml：於「專案模擬」確認契約診斷 0 錯誤且全部 E2E 劇本 100% 通過（含逾時、補償與取消鎖情境），再進入程式碼匯出。',
+          '採「基底平台＋獨立 Feature 模組」交付純 Java Spring Boot：由架構團隊維護 platform-spi / platform-core 共用基底，各業務團隊以「僅匯出 Feature 模組」增量掛載並透過 *FlowHooks.java 撰寫客製擴充。',
           '交付架構評審文件前執行「精簡簡報排版」＋「PNG 2x／SVG（含標題與圖例）」：確保每位審查者皆能一眼看懂版本號、狀態總數、正向主幹與補償回滾邊界。',
-          '使用「執行模擬」針對每個關鍵 ServiceTask 逐一演練 FA 與 Throw Exception：確認 CompensationTrigger 確實以 LIFO 順序反向補償所有已提交步驟後再進入整合測試。',
         ],
       },
     ],
   },
+  ...PROJECT_SIM_CHAPTERS_ZH,
 ];
 
 const CHAPTERS_EN: DocChapter[] = [
@@ -1062,7 +1122,7 @@ const CHAPTERS_EN: DocChapter[] = [
         id: 'workspace-anatomy',
         heading: 'Workspace Anatomy',
         paragraphs: [
-          'Seata Saga State Machine Designer unites visual state graph editing, Relation Spotlight tracing, bidirectional JSON/YAML sync, high-res diagram export, 5-band Auto/AI layout, and LIFO compensation simulation in one focused engineering workspace.',
+          'Seata Saga State Machine Designer unites visual state graph editing, Relation Spotlight tracing, bidirectional JSON/YAML sync, high-res diagram export, 5-band Auto/AI layout, LIFO compensation simulation, full Feature Project Simulation, and Pure Java Spring Boot multi-module code export in one focused engineering workspace.',
           'On startup, the official reduceInventoryAndBalance template loads automatically. Locale (ZH/EN) and Light/Dark theme preferences are persisted and shared seamlessly between the Designer and Docs portal.',
         ],
         figures: [
@@ -1075,7 +1135,7 @@ const CHAPTERS_EN: DocChapter[] = [
               {
                 label: 'Top Navigation Bar',
                 detail:
-                  'Switch between Designer, Split View, JSON / YAML, Simulator, and Docs, with a primary Export Split Bundle action on the right.',
+                  'Switch between Designer, Split View, JSON / YAML, Simulator, Project Simulator (with Pure Java Spring Boot Export), Docs, and Ops Workbench, with a primary Export Split Bundle action on the right.',
               },
               {
                 label: 'Workspace Toolbar',
@@ -1832,6 +1892,26 @@ Default: Fail`,
         },
       },
       {
+        id: 'feature-project-structure',
+        heading: 'Feature Project Folder Convention (Simulator & Spring Boot Export)',
+        paragraphs: [
+          'Organize complete microservice Feature bundles using the standard layout demonstrated by examples/features/omni-cash-transaction/ to unlock full Project Simulation and Pure Java Spring Boot export:',
+        ],
+        table: {
+          headers: ['Path', 'Requirement', 'Role in Simulation & Code Export'],
+          rows: [
+            ['feature.yaml', 'Recommended', 'Declares Feature ID, version, Entry API mapping, business-key mode, and workflow metadata.'],
+            ['specs/internal/*.yaml', 'Required', 'OpenAPI 3 internal entry APIs driving Entry Gateway forms and generated Spring REST Controllers & DTOs.'],
+            ['specs/external/*.yaml', 'Optional', 'Downstream host OpenAPI 3 specs driving External Mock Server endpoints and typed RestClient beans.'],
+            ['specs/external/_mocks/*.rules.yaml', 'Optional', 'SpringEL conditional mock rules powering both browser simulation and optional mock-server-app.'],
+            ['statelang/*.saga.yaml', 'Required', 'Design-time parent/child Saga workflows lowered into pure Java @Service orchestrators (zero state-machine runtime).'],
+            ['services/*.java / *.mock.js', 'Optional', 'Custom business validators: .mock.js runs in browser sandbox; .java is adapted automatically into the exported Feature module.'],
+            ['reconciliation/profiles/*.yaml & db/*.sql', 'Optional', 'Reconciliation profiles and SQL view definitions preserved with relative paths inside Feature resources.'],
+            ['tests/scenarios.yaml', 'Recommended', 'Automated E2E scenarios executed in Project Simulator and transpiled into JUnit 5 + MockMvc tests.'],
+          ],
+        },
+      },
+      {
         id: 'env-and-deployment',
         heading: 'Server Environment Variables & Deployment',
         paragraphs: [
@@ -1921,21 +2001,51 @@ Default: Fail`,
         },
       },
       {
+        id: 'project-sim-and-codegen-faq',
+        heading: 'Project Simulator & Pure Java Spring Boot Export FAQ',
+        paragraphs: [
+          'Common questions about full-project simulation, Base vs. Feature module isolation, and round-trip safety:',
+        ],
+        table: {
+          headers: ['Question', 'Solution'],
+          rows: [
+            [
+              'Does the exported Spring Boot project require Seata Server or a state-machine engine?',
+              'No. Workflows compile into pure structured Java @Service methods with LIFO CompensationScope, zero Seata dependencies, and an ArchUnit test enforcing zero state-machine imports.',
+            ],
+            [
+              'How do we mount a 2nd or 3rd Feature into an existing Platform Base without breaking existing code?',
+              'Choose Feature Module Only and use Base Merge Diff (or the bundled register-feature.sh/.ps1 scripts) to patch only the @codegen marker sections in root and app-runtime POMs.',
+            ],
+            [
+              'Will re-exporting overwrite our custom business extensions?',
+              'No. Put hand-written hooks inside *FlowHooks.java (permanently preserved via Generation Gap) and rely on .codegen-manifest.json SHA-256 conflict detection for any other edited file.',
+            ],
+            [
+              'Why is in-browser mvn test unavailable in cloud preview or GitHub Pages?',
+              'Static hosts and containers without JDK/Maven cannot invoke Maven locally; download the ZIP and run the copy-ready unzip + mvn test commands shown in the Local Verify tab.',
+            ],
+          ],
+        },
+      },
+      {
         id: 'team-best-practices',
         heading: 'Team Best Practices Checklist',
         paragraphs: [
-          'Adopt these five engineering practices for clean Git history and reliable distributed transactions:',
+          'Adopt these six engineering practices for clean Git history, thorough simulation, and reliable pure-Java delivery:',
         ],
         steps: [
-          'Commit Split Files (*.saga.yaml + *.layout.yaml) so production Seata configs stay pure while preserving team canvas geometry.',
+          'Commit Split Files (*.saga.yaml + *.layout.yaml) so workflow definitions stay pure while preserving team canvas geometry.',
           'Wire CompensateState, Status Mapping, and Catch on every forward ServiceTask and verify 0 validation errors before merging.',
           'Decompose complex workflows into SubStateMachine modules and share them as auto-split Parent + Sub-Machines (.zip) bundles.',
+          'Maintain OpenAPI specs, Mock rules, and scenarios.yaml together in a Feature folder and pass 100% E2E scenarios in Project Simulator before exporting.',
+          'Deliver microservices using the Platform Base + Pluggable Feature Module split, mounting additional Features incrementally and placing custom logic inside *FlowHooks.java.',
           'Export Compact Presentation diagrams as PNG 2x or SVG with Header & Legend enabled for architecture reviews.',
-          'Dry-run FA and Throw Exception failures in Simulator to confirm LIFO rollback order before integration testing.',
         ],
       },
     ],
   },
+  ...PROJECT_SIM_CHAPTERS_EN,
 ];
 
 export function getDocsChapters(locale: Locale): DocChapter[] {
@@ -2274,8 +2384,8 @@ export function buildDocsMarkdownFiles(
       : '# Apache Seata Saga State Machine Designer — Complete Illustrated Documentation',
     '',
     locale === 'zh-TW'
-      ? '本系列共 10 章工程文件，完整涵蓋視覺化設計器、畫布關聯聚焦追蹤（Spotlight）、雙欄游標雙向同步、YAML `#` 註解無損保留、高解析 SVG／PNG 2x・3x 與剪貼簿圖表匯出、多層 `SubStateMachine` 鑽取、五層語意自動排版、360° Catch 錨點、MiniMax AI 偏好預設集與連線診斷、LIFO 補償模擬，以及 VS Code 離線 `.vsix` 本地伺服器掛載指南。'
-      : 'Complete 10-chapter illustrated documentation covering visual workflow modeling, Canvas Relation Spotlight, bidirectional Split View cursor sync, lossless YAML # comments, high-res SVG/PNG 2x-3x & clipboard diagram export, multi-level SubStateMachine drill-down, 5-band Auto-Layout, 360° Catch anchors, MiniMax AI Layout presets & diagnostics, LIFO compensation simulation, and the offline VS Code .vsix local server extension.',
+      ? '本系列共 12 章工程文件，完整涵蓋視覺化設計器、畫布關聯聚焦追蹤（Spotlight）、雙欄游標雙向同步、YAML `#` 註解無損保留、高解析 SVG／PNG 2x・3x 與剪貼簿圖表匯出、多層 `SubStateMachine` 鑽取、五層語意自動排版、360° Catch 錨點、MiniMax AI 偏好預設集與連線診斷、LIFO 補償模擬、VS Code 離線 `.vsix` 本地伺服器掛載、**專案模擬工作台（Project Simulator）**，以及**純 Java Spring Boot 多模組專案匯出（基底與 Feature 嚴格分離・多目標 IR 架構）**。'
+      : 'Complete 12-chapter illustrated documentation covering visual workflow modeling, Canvas Relation Spotlight, bidirectional Split View cursor sync, lossless YAML # comments, high-res SVG/PNG 2x-3x & clipboard diagram export, multi-level SubStateMachine drill-down, 5-band Auto-Layout, 360° Catch anchors, MiniMax AI Layout presets & diagnostics, LIFO compensation simulation, offline VS Code .vsix local server, the full Project Simulator workbench, and Pure Java Spring Boot multi-module code export (strict Platform Base + Feature Module split).',
     '',
     locale === 'zh-TW' ? '## GitHub Pages 部署' : '## GitHub Pages Deployment',
     '',
@@ -2283,18 +2393,24 @@ export function buildDocsMarkdownFiles(
       ? '部署前，請由儲存庫管理員在 **Settings → Pages → Build and deployment → Source** 選擇 **GitHub Actions**。之後推送至 `main` 或手動執行 **Deploy to GitHub Pages** workflow；若先前執行失敗，請重新執行。靜態建置可在未啟用 Pages 時完成，但部署仍需要此設定。'
       : 'Before deploying, a repository administrator must select **GitHub Actions** under **Settings → Pages → Build and deployment → Source**, then push to `main` or manually trigger the **Deploy to GitHub Pages** workflow.',
     '',
-    locale === 'zh-TW' ? '## 文件目錄（共 10 章）' : '## Table of Contents (10 Chapters)',
+    locale === 'zh-TW' ? '## 文件目錄（共 12 章）' : '## Table of Contents (12 Chapters)',
     '',
     ...chapters.map(
       (ch) =>
         `- [${ch.index}. ${ch.title}](./${ch.slug}.md) — ${ch.summary}`
     ),
     '',
-    locale === 'zh-TW' ? '## 測試說明' : '## Testing Notes',
+    locale === 'zh-TW' ? '## 架構規劃與測試報告' : '## Architecture Plans & Testing Reports',
     '',
     locale === 'zh-TW'
-      ? '- [專案模擬功能詳細測試說明](./testing/11-project-simulator-test-report.md) — 以內建瀏覽器自動化驗證「專案模擬」工作台：專案載入、Entry API 執行、Saga 模擬回放、Mock Server 規則與 Chaos 注入、劇本 E2E 斷言矩陣、狀態稽核與對帳、契約診斷、執行設定與設計器雙向連動，共 50 項斷言全數通過（附 18 張截圖與可重現的 Playwright 腳本）。'
-      : '- [Project Simulator — Detailed Test Report](./testing/11-project-simulator-test-report.md) — Browser-automated verification of the Project Simulator workbench: project loading, Entry API execution, Saga replay, Mock Server rules & chaos injection, E2E scenario assertion matrix, state auditing & reconciliation, contract diagnostics, runtime settings and Designer round-trip — 50/50 assertions passing (18 screenshots and a reproducible Playwright script included).',
+      ? '- [Feature 專案轉譯純 Java Spring Boot（擴充 .NET）建置規劃書](./plans/feature-to-springboot-codegen-plan.md) — 完整記錄語言無關編譯器 IR、基底與 Feature 分離架構、CFG 純 Java 降階演算法、增量合併防護與驗證標準（已完成實作）。'
+      : '- [Feature-to-Spring Boot Pure Java (.NET Extensible) Architecture Plan](./plans/feature-to-springboot-codegen-plan.md) — Full design specification for the language-agnostic IR compiler, Base/Feature module separation, structured Java lowering, and round-trip merge safety (implemented).',
+    locale === 'zh-TW'
+      ? '- [專案模擬功能深度測試說明](./testing/12-project-simulator-deep-test-report.md) — 以 Chromium 瀏覽器深度驗證「專案模擬」工作台：涵蓋 Crash 故障注入、SpringEL Dry-Run AST、Chaos 注入、21 個劇本 E2E 斷言矩陣、四眼覆核異常工單、對帳 CSV 匯出、契約診斷與本機 HTTP 實機監聽（:8080 / :8091），共 86 項斷言全數通過。'
+      : '- [Project Simulator — Deep Verification Report](./testing/12-project-simulator-deep-test-report.md) — Deep Chromium verification covering crash injection, SpringEL Dry-Run AST, Chaos faults, 21-scenario E2E matrix, Four-Eyes ops cases, reconciliation CSV, contract diagnostics, and live local HTTP ports (:8080 / :8091) — 86/86 assertions passing.',
+    locale === 'zh-TW'
+      ? '- [專案模擬功能詳細測試說明](./testing/11-project-simulator-test-report.md) — 以內建瀏覽器自動化驗證「專案模擬」工作台核心操作流，共 50 項斷言全數通過（附 18 張截圖與可重現的 Playwright 腳本）。'
+      : '- [Project Simulator — Detailed Test Report](./testing/11-project-simulator-test-report.md) — Browser-automated verification of core Project Simulator workflows — 50/50 assertions passing (18 screenshots and reproducible Playwright script).',
     '',
   ];
 

@@ -28,12 +28,25 @@
 | VS Code 本地伺服器預設 18090 Port 被佔用怎麼辦？ | 無須手動排除，擴充套件會自動遞增探測下一個可用 Port 並於底部狀態列顯示實際 Port（如 :18091）；您也可點擊 Hover 選單的「更換 Port」或在設定將 seataSaga.serverPort 設為 0 交由系統指派。 |
 | 如何將既有內嵌 style.bounds 的舊版單檔轉為乾淨的拆分雙檔？ | 匯入舊版單檔後，確認「雙欄同步」處於預設的「拆分雙檔」模式，接著從工作列「匯出 ▾」下載「YAML／JSON 拆分雙檔包 (.zip)」，系統會自動抽離座標與 Catch 錨點至 *.layout.* 並輸出純淨狀態機檔。 |
 
+## 專案模擬與純 Java Spring Boot 匯出常見問題
+
+針對「專案模擬」端對端驗證與「純 Java Spring Boot 匯出工作台」基底分離演進，常見問題與建議做法如下：
+
+| 常見問題 | 建議解決方式 |
+| --- | --- |
+| 匯出的 Spring Boot 專案還需要安裝 Seata Server 或狀態機引擎嗎？ | 完全不需要。轉譯器已將 Saga 控制流圖直接降階為結構化純 Java @Service 編排與 LIFO CompensationScope，不含任何 seata-saga 套件相依，並附上 ArchUnit 測試自動守護零狀態機依賴。 |
+| 既有企業基底專案要加入第 2、第 3 個新 Feature，會覆蓋原本的基底或既有 Feature 嗎？ | 不會。於匯出工作台選擇「僅匯出 Feature 模組」，透過「基底合併 Diff」選擇本機資料夾（或執行隨附的 register-feature.sh / .ps1 腳本），系統只會於 @codegen 標記區段內增量掛載新模組，既有基底與其他 Feature 零異動。 |
+| 規格修改後重新匯出同一個 Feature，會不會覆蓋我們手寫的客製邏輯？ | 系統採用 Generation Gap Pattern 與 .codegen-manifest.json（SHA-256 雜湊）雙重防護：所有客製邏輯請撰寫於 *FlowHooks.java（預設永久保留不覆寫），其他檔案若偵測到人工修改也會標示為衝突並要求明確確認。 |
+| 為什麼在雲端預覽或 GitHub Pages 的「本機編譯驗證」分頁看不到可點擊的 mvn test 按鈕？ | 純靜態主機或未預裝 JDK／Maven 的容器無法直接在伺服器內執行 Maven，這是正常保護行為。請直接下載完整專案 ZIP，於本機依分頁提供的 unzip 與 mvn test 指令編譯驗證即可。 |
+| Feature 資料夾內同時有 .mock.js 與 .java 業務驗證器時會怎麼處理？ | 「專案模擬」在瀏覽器端執行 .mock.js 沙箱模擬；「匯出專案」則會自動偵測並適配真實的 .java 檔案（修正 package 與 platform-spi import）直接納入 Feature 模組編譯。若專案只有 .mock.js，則會產出強型別 Java 骨架與遷移指引。 |
+
 ## 團隊導入 Apache Seata Saga 設計器最佳實務清單
 
-建議開發團隊在日常分散式事務建模與版本控制流程中落實以下 5 項規範，最大化開發效率與線上手術級可維護性：
+建議開發團隊在日常分散式事務建模、專案模擬與純 Java 微服務交付流程中落實以下 6 項規範：
 
-1. 一律採「拆分雙檔」納入 Git 版控：正式微服務僅讀取純淨的 *.saga.yaml／*.saga.json，視覺座標與手動 Catch 錨點獨立存放於 *.layout.yaml，讓業務變更與畫面微調在 Pull Request 中壁壘分明。
+1. 一律採「拆分雙檔」納入 Git 版控：正式流程僅讀取純淨的 *.saga.yaml／*.saga.json，視覺座標與手動 Catch 錨點獨立存放於 *.layout.yaml，讓業務變更與畫面微調在 Pull Request 中壁壘分明。
 2. 每個正向 ServiceTask 均明確配置 CompensateState、Status Mapping 與 Catch：善用懸浮工具列一鍵建立補償任務，並在提交前確認底部驗證抽屜為 0 錯誤、0 警告。
 3. 超過 12 個狀態的複雜交易拆分為多層 SubStateMachine：按業務子領域切分並利用多檔父子專案包（.zip）同步交付，搭配關聯聚焦（L 切換全路徑）進行跨分支審查。
-4. 交付架構評審文件前執行「精簡簡報排版」＋「PNG 2x／SVG（含標題與圖例）」：確保每位審查者皆能一眼看懂版本號、狀態總數、正向主幹與補償回滾邊界。
-5. 使用「執行模擬」針對每個關鍵 ServiceTask 逐一演練 FA 與 Throw Exception：確認 CompensationTrigger 確實以 LIFO 順序反向補償所有已提交步驟後再進入整合測試。
+4. 以完整 Feature 資料夾維護 OpenAPI、Mock 規則與 scenarios.yaml：於「專案模擬」確認契約診斷 0 錯誤且全部 E2E 劇本 100% 通過（含逾時、補償與取消鎖情境），再進入程式碼匯出。
+5. 採「基底平台＋獨立 Feature 模組」交付純 Java Spring Boot：由架構團隊維護 platform-spi / platform-core 共用基底，各業務團隊以「僅匯出 Feature 模組」增量掛載並透過 *FlowHooks.java 撰寫客製擴充。
+6. 交付架構評審文件前執行「精簡簡報排版」＋「PNG 2x／SVG（含標題與圖例）」：確保每位審查者皆能一眼看懂版本號、狀態總數、正向主幹與補償回滾邊界。

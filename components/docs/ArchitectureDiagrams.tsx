@@ -15,6 +15,14 @@ export default function ArchitectureDiagram({
 }: ArchitectureDiagramProps) {
   const isZh = locale === 'zh-TW';
 
+  if (id === 'project-simulator-architecture') {
+    return renderProjectSimulatorDiagram(isZh);
+  }
+
+  if (id === 'codegen-ir-pipeline') {
+    return renderCodegenIrDiagram(isZh);
+  }
+
   if (id === 'relation-spotlight-flow') {
     return (
       <svg
@@ -626,7 +634,7 @@ export default function ArchitectureDiagram({
         • / ({isZh ? '畫布、關聯聚焦與模擬器' : 'Canvas, Spotlight & Sim'})
       </text>
       <text x="318" y="118" className="fill-slate-600 dark:fill-slate-300 text-[11px]">
-        • /docs ({isZh ? '10 章離線檢索文件' : '10-Chapter Offline Docs'})
+        • /docs ({isZh ? '12 章離線檢索文件' : '12-Chapter Offline Docs'})
       </text>
       <text x="318" y="140" className="fill-slate-600 dark:fill-slate-300 text-[11px]">
         • ?embed=vscode (Webview)
@@ -674,3 +682,229 @@ export default function ArchitectureDiagram({
     </svg>
   );
 }
+
+export function renderProjectSimulatorDiagram(isZh: boolean) {
+  return (
+    <svg
+      viewBox="0 0 840 276"
+      className="w-full h-auto block text-slate-800 dark:text-slate-100"
+      role="img"
+      aria-label={
+        isZh
+          ? '專案模擬工作台五大分頁與執行引擎協作架構圖'
+          : 'Project Simulator workbench and runtime engine architecture diagram'
+      }
+    >
+      <defs>
+        <marker id="psim-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 1 L 10 5 L 0 9 z" className="fill-blue-600 dark:fill-blue-400" />
+        </marker>
+        <marker id="psim-emerald" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 1 L 10 5 L 0 9 z" className="fill-emerald-600 dark:fill-emerald-400" />
+        </marker>
+        <marker id="psim-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 1 L 10 5 L 0 9 z" className="fill-amber-600 dark:fill-amber-400" />
+        </marker>
+      </defs>
+
+      {/* Column 1: Feature Bundle Input */}
+      <rect x="14" y="18" width="178" height="176" rx="10" className="fill-white dark:fill-slate-900 stroke-slate-300 dark:stroke-slate-700" strokeWidth="1.5" />
+      <text x="103" y="42" textAnchor="middle" className="fill-blue-700 dark:fill-blue-400 text-[10.5px] font-mono font-semibold">
+        FEATURE BUNDLE
+      </text>
+      <text x="103" y="64" textAnchor="middle" className="fill-slate-900 dark:fill-slate-100 text-[12.5px] font-semibold">
+        {isZh ? '專案資料夾自動載入' : 'Auto-Discovered Bundle'}
+      </text>
+      <text x="26" y="88" className="fill-slate-600 dark:fill-slate-300 text-[9.5px] font-mono">• feature.yaml</text>
+      <text x="26" y="108" className="fill-slate-600 dark:fill-slate-300 text-[9.5px] font-mono">• specs/internal &amp; ext.</text>
+      <text x="26" y="128" className="fill-slate-600 dark:fill-slate-300 text-[9.5px] font-mono">• statelang/*.saga.yaml</text>
+      <text x="26" y="148" className="fill-slate-600 dark:fill-slate-300 text-[9.5px] font-mono">• services/*.java|.mock.js</text>
+      <text x="26" y="168" className="fill-slate-600 dark:fill-slate-300 text-[9.5px] font-mono">• tests/scenarios.yaml</text>
+
+      <line x1="192" y1="106" x2="220" y2="106" className="stroke-blue-600 dark:stroke-blue-400" strokeWidth="1.75" markerEnd="url(#psim-blue)" />
+
+      {/* Column 2: Entry Gateway + Saga Runtime */}
+      <rect x="228" y="18" width="234" height="176" rx="10" className="fill-blue-50/60 dark:fill-blue-950/35 stroke-blue-500 dark:stroke-blue-400" strokeWidth="1.75" />
+      <text x="345" y="42" textAnchor="middle" className="fill-blue-700 dark:fill-blue-300 text-[10.5px] font-mono font-semibold">
+        IN-BROWSER RUNTIME ENGINE
+      </text>
+      <text x="345" y="64" textAnchor="middle" className="fill-slate-900 dark:fill-slate-100 text-[12.5px] font-semibold">
+        {isZh ? 'Entry Gateway 與 Saga 執行器' : 'Entry Gateway & Saga Runtime'}
+      </text>
+      <rect x="242" y="78" width="206" height="32" rx="6" className="fill-white dark:fill-slate-900 stroke-slate-200 dark:stroke-slate-700" strokeWidth="1" />
+      <text x="345" y="98" textAnchor="middle" className="fill-slate-800 dark:fill-slate-200 text-[10.5px] font-medium">
+        {isZh ? 'OpenAPI 驗證 · 冪等防重 · 故障注入' : 'OpenAPI Validation · Idempotency · Crash'}
+      </text>
+      <rect x="242" y="116" width="206" height="32" rx="6" className="fill-white dark:fill-slate-900 stroke-blue-300 dark:stroke-blue-700" strokeWidth="1" />
+      <text x="345" y="136" textAnchor="middle" className="fill-blue-700 dark:fill-blue-300 text-[10.5px] font-semibold">
+        {isZh ? 'SpEL AST · 8 大平台 Bean · LIFO 補償' : 'SpEL AST · 8 Platform Beans · LIFO'}
+      </text>
+      <text x="345" y="174" textAnchor="middle" className="fill-slate-600 dark:fill-slate-300 text-[10.5px]">
+        {isZh ? '即時畫布回放 · 除錯時間軸 · 21 劇本矩陣' : 'Live Canvas Replay · Timeline · 21 E2E Scenarios'}
+      </text>
+
+      {/* Split arrows to Mock Server & State Store */}
+      <path d="M 462 76 C 488 76 488 58 514 58" fill="none" className="stroke-amber-600 dark:stroke-amber-400" strokeWidth="1.75" markerEnd="url(#psim-amber)" />
+      <path d="M 462 138 C 488 138 488 152 514 152" fill="none" className="stroke-emerald-600 dark:stroke-emerald-400" strokeWidth="1.75" markerEnd="url(#psim-emerald)" />
+
+      {/* Column 3 Top: External Mock Server */}
+      <rect x="522" y="18" width="302" height="82" rx="10" className="fill-amber-50/60 dark:fill-amber-950/30 stroke-amber-500 dark:stroke-amber-500/80" strokeWidth="1.5" />
+      <text x="538" y="42" className="fill-amber-800 dark:fill-amber-300 text-[11px] font-semibold">
+        {isZh ? '外部主機 Mock Server（SpringEL + Chaos）' : 'External Mock Server (SpringEL + Chaos)'}
+      </text>
+      <text x="538" y="64" className="fill-slate-700 dark:fill-slate-300 text-[10.5px]">
+        {isZh ? '• _mocks/*.rules.yaml 條件匹配與 Dry-Run AST 樹' : '• _mocks/*.rules.yaml rules + Dry-Run AST tree'}
+      </text>
+      <text x="538" y="84" className="fill-slate-700 dark:fill-slate-300 text-[10.5px]">
+        {isZh ? '• 延遲 / HTTP 500 / 逾時 Chaos 注入與流量日誌' : '• Latency / HTTP 500 / Timeout chaos & traffic log'}
+      </text>
+
+      {/* Column 3 Bottom: State & Audit + Diagnostics */}
+      <rect x="522" y="112" width="302" height="82" rx="10" className="fill-emerald-50/60 dark:fill-emerald-950/30 stroke-emerald-600 dark:stroke-emerald-500" strokeWidth="1.5" />
+      <text x="538" y="136" className="fill-emerald-800 dark:fill-emerald-300 text-[11px] font-semibold">
+        {isZh ? '狀態稽核帳本、對帳 CSV 與契約血緣' : 'State/Audit Ledger, Recon CSV & Lineage'}
+      </text>
+      <text x="538" y="158" className="fill-slate-700 dark:fill-slate-300 text-[10.5px]">
+        {isZh ? '• L1 實例 · L2 拒絕 · L3 Step · 鎖 · 四眼異常工單' : '• L1/L2/L3 ledger · Locks · Four-Eyes ops cases'}
+      </text>
+      <text x="538" y="178" className="fill-slate-700 dark:fill-slate-300 text-[10.5px]">
+        {isZh ? '• 跨檔契約檢查 · 檔案血緣追蹤 · 雙向設計器同步' : '• Cross-file diagnostics · Lineage · Designer sync'}
+      </text>
+
+      {/* Bottom Bar: Live HTTP Ports & Export Studio */}
+      <rect x="14" y="212" width="398" height="46" rx="8" className="fill-slate-50 dark:fill-slate-800/70 stroke-slate-200 dark:stroke-slate-700" strokeWidth="1" />
+      <text x="213" y="232" textAnchor="middle" className="fill-slate-800 dark:fill-slate-100 text-[11px] font-semibold">
+        {isZh ? '本機真實 HTTP Port 監聽（選配）' : 'Local Live HTTP Ports (Optional)'}
+      </text>
+      <text x="213" y="248" textAnchor="middle" className="fill-slate-500 dark:fill-slate-400 text-[10px] font-mono">
+        :8080 Entry Gateway · :8091 Mock Server · curl / Postman
+      </text>
+
+      <rect x="426" y="212" width="398" height="46" rx="8" className="fill-blue-50/70 dark:fill-blue-950/40 stroke-blue-300 dark:stroke-blue-700" strokeWidth="1.25" />
+      <text x="625" y="232" textAnchor="middle" className="fill-blue-800 dark:fill-blue-300 text-[11px] font-semibold">
+        {isZh ? '一鍵交付：專案程式碼匯出工作台' : 'One-Click Delivery: Project Export Studio'}
+      </text>
+      <text x="625" y="248" textAnchor="middle" className="fill-slate-600 dark:fill-slate-300 text-[10px] font-mono">
+        Pure Java Spring Boot 3.4 · Base + Feature Split · ZIP / Merge
+      </text>
+    </svg>
+  );
+}
+
+export function renderCodegenIrDiagram(isZh: boolean) {
+  return (
+    <svg
+      viewBox="0 0 840 286"
+      className="w-full h-auto block text-slate-800 dark:text-slate-100"
+      role="img"
+      aria-label={
+        isZh
+          ? '多目標程式碼編譯器 IR 與基底/Feature 分離交付架構圖'
+          : 'Multi-target IR compiler and Base vs Feature split delivery diagram'
+      }
+    >
+      <defs>
+        <marker id="cg-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 1 L 10 5 L 0 9 z" className="fill-blue-600 dark:fill-blue-400" />
+        </marker>
+        <marker id="cg-emerald" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 1 L 10 5 L 0 9 z" className="fill-emerald-600 dark:fill-emerald-400" />
+        </marker>
+        <marker id="cg-slate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 1 L 10 5 L 0 9 z" className="fill-slate-400 dark:fill-slate-500" />
+        </marker>
+      </defs>
+
+      {/* Stage 1: Front-End & Middle-End IR */}
+      <rect x="14" y="18" width="214" height="176" rx="10" className="fill-white dark:fill-slate-900 stroke-slate-300 dark:stroke-slate-700" strokeWidth="1.5" />
+      <text x="121" y="42" textAnchor="middle" className="fill-blue-700 dark:fill-blue-400 text-[10.5px] font-mono font-semibold">
+        LANGUAGE-AGNOSTIC IR
+      </text>
+      <text x="121" y="64" textAnchor="middle" className="fill-slate-900 dark:fill-slate-100 text-[12.5px] font-semibold">
+        {isZh ? 'FeatureBlueprintIR 編譯核心' : 'FeatureBlueprintIR Core'}
+      </text>
+      <text x="28" y="90" className="fill-slate-600 dark:fill-slate-300 text-[10.5px]">
+        {isZh ? '• OpenAPI DTO / 驗證規則推導' : '• OpenAPI DTO & constraint analysis'}
+      </text>
+      <text x="28" y="112" className="fill-slate-600 dark:fill-slate-300 text-[10.5px]">
+        {isZh ? '• SpEL AST + Groovy 子集精確降階' : '• SpEL AST + Groovy subset lowering'}
+      </text>
+      <text x="28" y="134" className="fill-slate-600 dark:fill-slate-300 text-[10.5px]">
+        {isZh ? '• CFG 轉純結構化控制流 + LIFO' : '• CFG to structured flow + LIFO'}
+      </text>
+      <text x="28" y="156" className="fill-slate-600 dark:fill-slate-300 text-[10.5px]">
+        {isZh ? '• 匯出前就緒度診斷（0 阻斷）' : '• Pre-export readiness diagnostics'}
+      </text>
+      <text x="28" y="180" className="fill-slate-500 dark:fill-slate-400 text-[10px] font-mono">
+        Zero State Machine Engine
+      </text>
+
+      {/* Arrows IR -> Java & .NET */}
+      <path d="M 228 84 C 254 84 254 68 278 68" fill="none" className="stroke-blue-600 dark:stroke-blue-400" strokeWidth="1.75" markerEnd="url(#cg-blue)" />
+      <path d="M 228 144 C 254 144 254 162 278 162" fill="none" strokeDasharray="4 3" className="stroke-slate-400 dark:stroke-slate-500" strokeWidth="1.5" markerEnd="url(#cg-slate)" />
+
+      {/* Stage 2 Top: Java Spring Boot Target */}
+      <rect x="286" y="18" width="230" height="106" rx="10" className="fill-blue-50/70 dark:fill-blue-950/35 stroke-blue-600 dark:stroke-blue-400" strokeWidth="1.75" />
+      <text x="401" y="42" textAnchor="middle" className="fill-blue-700 dark:fill-blue-300 text-[10.5px] font-mono font-semibold">
+        TARGET PLUGIN · ACTIVE
+      </text>
+      <text x="401" y="64" textAnchor="middle" className="fill-slate-900 dark:fill-slate-100 text-[12.5px] font-semibold">
+        Java Spring Boot 3.4
+      </text>
+      <text x="302" y="88" className="fill-slate-700 dark:fill-slate-300 text-[10.5px]">
+        {isZh ? '• Java 21/17 · Maven 多模組 · JPA' : '• Java 21/17 · Maven Multi-Module · JPA'}
+      </text>
+      <text x="302" y="108" className="fill-slate-700 dark:fill-slate-300 text-[10.5px]">
+        {isZh ? '• 純 @Service 編排 · JUnit 5 · ArchUnit' : '• Pure @Service · JUnit 5 · ArchUnit'}
+      </text>
+
+      {/* Stage 2 Bottom: .NET Planned Target */}
+      <rect x="286" y="136" width="230" height="58" rx="10" strokeDasharray="5 3" className="fill-slate-50 dark:fill-slate-900/60 stroke-slate-300 dark:stroke-slate-700" strokeWidth="1.5" />
+      <text x="401" y="158" textAnchor="middle" className="fill-slate-500 dark:fill-slate-400 text-[10px] font-mono font-semibold">
+        FUTURE PLUGIN · PLANNED
+      </text>
+      <text x="401" y="178" textAnchor="middle" className="fill-slate-700 dark:fill-slate-300 text-[11.5px] font-semibold">
+        .NET 9 ASP.NET Core (C# 13 · xUnit)
+      </text>
+
+      {/* Arrow Java Target -> Modular Output */}
+      <line x1="516" y1="71" x2="546" y2="71" className="stroke-emerald-600 dark:stroke-emerald-400" strokeWidth="1.75" markerEnd="url(#cg-emerald)" />
+
+      {/* Stage 3: Strict Base + Pluggable Feature Separation */}
+      <rect x="554" y="18" width="270" height="176" rx="10" className="fill-emerald-50/55 dark:fill-emerald-950/30 stroke-emerald-600 dark:stroke-emerald-500" strokeWidth="1.75" />
+      <text x="689" y="42" textAnchor="middle" className="fill-emerald-800 dark:fill-emerald-300 text-[10.5px] font-mono font-semibold">
+        BASE + FEATURE ISOLATION
+      </text>
+      <rect x="568" y="54" width="242" height="54" rx="7" className="fill-white dark:fill-slate-900 stroke-slate-300 dark:stroke-slate-700" strokeWidth="1" />
+      <text x="578" y="74" className="fill-slate-900 dark:fill-slate-100 text-[11px] font-semibold">
+        {isZh ? '企業共用基底（Platform Base）' : 'Shared Platform Base'}
+      </text>
+      <text x="578" y="94" className="fill-slate-600 dark:fill-slate-300 text-[9.2px] font-mono">
+        platform-spi · platform-core · app-runtime
+      </text>
+
+      <rect x="568" y="118" width="242" height="62" rx="7" className="fill-white dark:fill-slate-900 stroke-emerald-400 dark:stroke-emerald-700" strokeWidth="1.25" />
+      <text x="578" y="138" className="fill-emerald-800 dark:fill-emerald-300 text-[11px] font-semibold">
+        {isZh ? '獨立可插拔 Feature 模組（1..N）' : 'Pluggable Feature Modules (1..N)'}
+      </text>
+      <text x="578" y="156" className="fill-slate-600 dark:fill-slate-300 text-[9.2px] font-mono">
+        features/feature-omni-cash-transaction/
+      </text>
+      <text x="578" y="172" className="fill-slate-500 dark:fill-slate-400 text-[9.2px] font-mono">
+        + AutoConfiguration.imports + FlowHooks
+      </text>
+
+      {/* Bottom Governance Strip */}
+      <rect x="14" y="212" width="810" height="54" rx="8" className="fill-slate-50 dark:fill-slate-800/70 stroke-slate-200 dark:stroke-slate-700" strokeWidth="1" />
+      <text x="419" y="234" textAnchor="middle" className="fill-slate-800 dark:fill-slate-100 text-[11.5px] font-semibold">
+        {isZh
+          ? '安全二次匯出與交付防護：.codegen-manifest.json (SHA-256) · @codegen POM 增量修補 · Generation Gap 保留人工 Hook'
+          : 'Safe Round-Trip Delivery: .codegen-manifest.json (SHA-256) · @codegen POM Patch · Generation Gap Hooks'}
+      </text>
+      <text x="419" y="254" textAnchor="middle" className="fill-slate-500 dark:fill-slate-400 text-[10.5px] font-mono">
+        ZIP Download · File System Access Direct Merge · Sandboxed Local mvn test · ArchUnit Boundary Guard
+      </text>
+    </svg>
+  );
+}
+
