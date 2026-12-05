@@ -331,18 +331,26 @@ function tokenizeSpel(input: string): Token[] {
   return tokens;
 }
 
-type AstNode =
+export type SpelAstNode =
   | { type: 'Literal'; value: unknown; raw: string }
   | { type: 'Variable'; name: string; raw: string }
   | { type: 'Identifier'; name: string; raw: string }
-  | { type: 'ListLiteral'; elements: AstNode[]; raw: string }
-  | { type: 'Unary'; op: string; argument: AstNode; raw: string }
-  | { type: 'Binary'; op: string; left: AstNode; right: AstNode; raw: string }
-  | { type: 'Elvis'; left: AstNode; right: AstNode; raw: string }
-  | { type: 'Ternary'; test: AstNode; consequent: AstNode; alternate: AstNode; raw: string }
-  | { type: 'Property'; object: AstNode; property: string; safe: boolean; raw: string }
-  | { type: 'Index'; object: AstNode; index: AstNode; raw: string }
-  | { type: 'MethodCall'; object: AstNode; method: string; args: AstNode[]; safe: boolean; raw: string };
+  | { type: 'ListLiteral'; elements: SpelAstNode[]; raw: string }
+  | { type: 'Unary'; op: string; argument: SpelAstNode; raw: string }
+  | { type: 'Binary'; op: string; left: SpelAstNode; right: SpelAstNode; raw: string }
+  | { type: 'Elvis'; left: SpelAstNode; right: SpelAstNode; raw: string }
+  | { type: 'Ternary'; test: SpelAstNode; consequent: SpelAstNode; alternate: SpelAstNode; raw: string }
+  | { type: 'Property'; object: SpelAstNode; property: string; safe: boolean; raw: string }
+  | { type: 'Index'; object: SpelAstNode; index: SpelAstNode; raw: string }
+  | { type: 'MethodCall'; object: SpelAstNode; method: string; args: SpelAstNode[]; safe: boolean; raw: string };
+
+type AstNode = SpelAstNode;
+
+export function parseSpelAst(raw: string): SpelAstNode {
+  const normalized = normalizeSeataSpel(raw);
+  const tokens = tokenizeSpel(normalized);
+  return new SpelParser(tokens).parse();
+}
 
 class SpelParser {
   private tokens: Token[];

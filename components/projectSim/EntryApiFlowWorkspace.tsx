@@ -332,12 +332,15 @@ export default function EntryApiFlowWorkspace({
   // Respond to reverse jumps from Contract Diagnostics ("用到哪裡 -> 前往查看")
   useEffect(() => {
     if (!focusedTargetNonce) return;
-    if (focusedOpId && internalOps.some((o) => o.opId === focusedOpId)) {
-      handleSelectEntryOp(focusedOpId);
-    }
-    if (focusedMachineName && machineGraphs[focusedMachineName]) {
-      setNavStack([{ machineName: focusedMachineName }]);
-    }
+    const raf = window.requestAnimationFrame(() => {
+      if (focusedOpId && internalOps.some((o) => o.opId === focusedOpId)) {
+        handleSelectEntryOp(focusedOpId);
+      }
+      if (focusedMachineName && machineGraphs[focusedMachineName]) {
+        setNavStack([{ machineName: focusedMachineName }]);
+      }
+    });
+    return () => window.cancelAnimationFrame(raf);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusedOpId, focusedMachineName, focusedTargetNonce]);
 

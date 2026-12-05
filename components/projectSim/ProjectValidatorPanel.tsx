@@ -17,6 +17,7 @@ import {
   ScanSearch,
   CircleSlash,
   ArrowUpRight,
+  Package,
 } from 'lucide-react';
 import type { Locale } from '@/lib/saga/i18n';
 import type { ProjectSimulatorSession } from '@/lib/projectSim/projectSession';
@@ -37,6 +38,7 @@ interface ProjectValidatorPanelProps {
   focusedFilePath?: string | null;
   focusedFileNonce?: number;
   onNavigateToUsage?: (action: FileUsageJumpAction) => void;
+  onOpenExportStudio?: () => void;
   onStateMutated: () => void;
 }
 
@@ -47,6 +49,7 @@ export default function ProjectValidatorPanel({
   focusedFilePath,
   focusedFileNonce,
   onNavigateToUsage,
+  onOpenExportStudio,
   onStateMutated,
 }: ProjectValidatorPanelProps) {
   const isZh = locale === 'zh-TW';
@@ -66,14 +69,13 @@ export default function ProjectValidatorPanel({
 
   // Sync external focus requests (e.g. clicking a DataSourceChip in another tab)
   useEffect(() => {
-    if (!focusedFilePath) return;
-    if (lineageReport.byPath[focusedFilePath]) {
+    if (!focusedFilePath || !lineageReport.byPath[focusedFilePath]) return;
+    const raf = window.requestAnimationFrame(() => {
       setSelectedFilePath(focusedFilePath);
       setStatusFilter('all');
-      if (viewMode === 'matrix') {
-        setViewMode('split');
-      }
-    }
+      setViewMode((prev) => (prev === 'matrix' ? 'split' : prev));
+    });
+    return () => window.cancelAnimationFrame(raf);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusedFilePath, focusedFileNonce]);
 
@@ -239,7 +241,18 @@ export default function ProjectValidatorPanel({
           )}
         </div>
 
-        {/* Right: View Mode Switcher */}
+        {/* Right: Export Shortcut + View Mode Switcher */}
+        <div className="flex items-center gap-2">
+          {onOpenExportStudio && (
+            <button
+              type="button"
+              onClick={onOpenExportStudio}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-blue-600 text-white hover:bg-blue-700 text-[11px] font-medium cursor-pointer whitespace-nowrap"
+            >
+              <Package className="w-3 h-3 shrink-0" />
+              <span>{isZh ? '匯出 Spring Boot' : 'Export Spring Boot'}</span>
+            </button>
+          )}
         <div
           role="group"
           aria-label={isZh ? '契約診斷檢視模式' : 'Validator view mode'}
@@ -284,6 +297,7 @@ export default function ProjectValidatorPanel({
             <Table2 className="w-3.5 h-3.5" />
             <span>{isZh ? '資料來源總覽矩陣' : 'Where-Used Matrix'}</span>
           </button>
+        </div>
         </div>
       </div>
 

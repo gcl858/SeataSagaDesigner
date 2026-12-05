@@ -15,6 +15,7 @@ import {
   X,
   Sparkles,
   Radio,
+  Package,
 } from 'lucide-react';
 import type { Locale } from '@/lib/saga/i18n';
 import type { SagaGraph, SimulationResult } from '@/lib/saga/types';
@@ -44,6 +45,7 @@ import ProjectScenariosPanel from './ProjectScenariosPanel';
 import ProjectAuditPanel from './ProjectAuditPanel';
 import ProjectValidatorPanel from './ProjectValidatorPanel';
 import LiveServerControlDialog from './LiveServerControlDialog';
+import ProjectExportStudioDialog from './codegen/ProjectExportStudioDialog';
 
 const IS_STATIC_EXPORT = process.env.NEXT_PUBLIC_IS_STATIC_EXPORT === 'true';
 
@@ -89,9 +91,10 @@ export default function ProjectSimulatorView({
     nonce: number;
   } | null>(null);
 
-  // Native <dialog> refs for Runtime Settings & Live HTTP Servers
+  // Native <dialog> refs for Runtime Settings, Live HTTP Servers & Code Export Studio
   const settingsDialogRef = useRef<HTMLDialogElement>(null);
   const liveServerDialogRef = useRef<HTMLDialogElement>(null);
+  const exportStudioDialogRef = useRef<HTMLDialogElement>(null);
   const settingsHeadingId = useId();
   const folderFallbackRef = useRef<HTMLInputElement>(null);
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
@@ -687,7 +690,7 @@ export default function ProjectSimulatorView({
                       : `${tab.label} — ${tab.badgeHint}`
                     : tab.label
                 }
-                className={`relative px-2.5 h-11 inline-flex items-center gap-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-600 ${
+                className={`relative px-2 h-11 inline-flex items-center gap-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-600 ${
                   selected
                     ? 'text-blue-700 dark:text-blue-400 after:content-[""] after:absolute after:inset-x-0 after:bottom-0 after:border-b-2 after:border-blue-700 dark:after:border-blue-400'
                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
@@ -774,13 +777,28 @@ export default function ProjectSimulatorView({
 
           <button
             type="button"
+            onClick={() => exportStudioDialogRef.current?.showModal()}
+            data-testid="btn-open-export-studio"
+            title={
+              isZh
+                ? '將此 Feature 專案轉換為獨立可編譯執行的純 Java Spring Boot 專案（基底與 Feature 分離）'
+                : 'Export this Feature as a standalone pure Java Spring Boot project (Base + Feature separated)'
+            }
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold rounded-md bg-blue-600 text-white hover:bg-blue-700 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+          >
+            <Package className="w-3.5 h-3.5 shrink-0" />
+            <span>{isZh ? '匯出專案' : 'Export Code'}</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setSyncWithDesigner((v) => !v)}
             title={
               isZh
                 ? '啟用後，於「畫布設計」修改同名狀態機將即時套用至此專案模擬'
                 : 'Live-apply edits from Designer Canvas for matching state machines'
             }
-            className={`hidden xl:inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded-md border transition-colors cursor-pointer whitespace-nowrap ${
+            className={`hidden 2xl:inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded-md border transition-colors cursor-pointer whitespace-nowrap ${
               syncWithDesigner
                 ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-300 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300'
                 : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
@@ -918,10 +936,20 @@ export default function ProjectSimulatorView({
             focusedFilePath={focusedValidatorFile?.path}
             focusedFileNonce={focusedValidatorFile?.nonce}
             onNavigateToUsage={handleNavigateToUsage}
+            onOpenExportStudio={() => exportStudioDialogRef.current?.showModal()}
             onStateMutated={bumpState}
           />
         )}
       </div>
+
+      {/* Pure Java Spring Boot Project Export Studio Dialog */}
+      <ProjectExportStudioDialog
+        key={session.bundle.feature.id}
+        dialogRef={exportStudioDialogRef}
+        session={session}
+        locale={locale}
+        isStaticExport={IS_STATIC_EXPORT}
+      />
 
       {/* Live Local HTTP Server Control Dialog */}
       <LiveServerControlDialog
