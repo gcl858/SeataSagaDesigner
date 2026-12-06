@@ -293,48 +293,51 @@ export default function ProjectScenariosPanel({
           return (
             <div key={sc.id} className="text-xs">
               <div className="px-4 py-3 flex flex-wrap items-center justify-between gap-2 hover:bg-slate-50/70 dark:hover:bg-slate-800/30">
-                <button
-                  type="button"
-                  onClick={() => setExpandedId(isExpanded ? null : sc.id)}
-                  className="flex items-center gap-2.5 min-w-0 text-left flex-1 cursor-pointer"
-                >
-                  {isExpanded ? (
-                    <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                  ) : (
-                    <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                  )}
-                  {run ? (
-                    run.passed ? (
-                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                  <button
+                    type="button"
+                    aria-expanded={isExpanded}
+                    onClick={() => setExpandedId(isExpanded ? null : sc.id)}
+                    className="flex items-center gap-2.5 min-w-0 text-left cursor-pointer"
+                  >
+                    {isExpanded ? (
+                      <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                     ) : (
-                      <XCircle className="w-4 h-4 text-red-500 shrink-0" />
-                    )
-                  ) : (
-                    <span className="w-2 h-2 rounded-full bg-slate-300 dark:bg-slate-600 shrink-0 ml-1" />
-                  )}
-                  <span className="font-mono font-bold text-slate-900 dark:text-slate-100 shrink-0">
-                    {sc.id}
-                  </span>
-                  <span className="text-slate-700 dark:text-slate-200 truncate">{sc.name}</span>
-                  {sc.source === 'synthesized-sentinel' && (
-                    <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-sky-50 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 text-[10px] shrink-0">
-                      <Sparkles className="w-2.5 h-2.5" />
-                      Auto
+                      <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                    )}
+                    {run ? (
+                      run.passed ? (
+                        <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                      ) : (
+                        <XCircle className="w-4 h-4 text-red-500 shrink-0" />
+                      )
+                    ) : (
+                      <span className="w-2 h-2 rounded-full bg-slate-300 dark:bg-slate-600 shrink-0 ml-1" />
+                    )}
+                    <span className="font-mono font-bold text-slate-900 dark:text-slate-100 shrink-0">
+                      {sc.id}
                     </span>
-                  )}
+                    <span className="text-slate-700 dark:text-slate-200 truncate">{sc.name}</span>
+                    {sc.source === 'synthesized-sentinel' && (
+                      <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-sky-50 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 text-[10px] shrink-0">
+                        <Sparkles className="w-2.5 h-2.5" />
+                        Auto
+                      </span>
+                    )}
+                  </button>
                   {sc.sourceFile && sc.source === 'synthesized-sentinel' && (
                     <DataSourceChip
                       locale={locale}
                       path={sc.sourceFile}
                       compact
                       onInspectFile={onInspectSourceFile}
-                      className="hidden md:inline-flex"
+                      className="hidden md:inline-flex shrink-0"
                     />
                   )}
                   <span className="text-[11px] font-mono text-slate-400 shrink-0">
                     {sc.steps.length} {isZh ? '步' : 'steps'}
                   </span>
-                </button>
+                </div>
 
                 <div className="flex items-center gap-2 shrink-0">
                   {run && (

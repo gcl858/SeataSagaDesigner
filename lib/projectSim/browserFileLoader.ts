@@ -177,15 +177,58 @@ export async function readProjectFilesFromFileList(
 }
 
 /**
+ * Check whether `window.showDirectoryPicker` can be invoked in the current browsing context.
+ * Chromium exposes `showDirectoryPicker` on `window` inside cross-origin iframes, but calling it
+ * throws `SecurityError: Cross origin sub frames aren't allowed to show a file picker.`
+ */
+export function canUseShowDirectoryPicker(): boolean {
+  if (typeof window === 'undefined' || !('showDirectoryPicker' in window)) {
+    return false;
+  }
+  try {
+    if (window.self !== window.top) {
+      const ancestors = window.location.ancestorOrigins;
+      if (ancestors && ancestors.length > 0) {
+        for (let i = 0; i < ancestors.length; i++) {
+          if (ancestors[i] !== window.location.origin) {
+            return false;
+          }
+        }
+      }
+      if (window.top?.location.origin !== window.location.origin) {
+        return false;
+      }
+    }
+  } catch {
+    // Accessing window.top.location.origin throws SecurityError in cross-origin / sandboxed iframes
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Identify SecurityError / cross-origin iframe failures thrown by `window.showDirectoryPicker`.
+ */
+export function isDirectoryPickerSecurityError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const name = (err as { name?: string }).name;
+  const message = (err as { message?: string }).message ?? '';
+  return (
+    name === 'SecurityError' ||
+    /cross[- ]origin|sub ?frames? aren't allowed|showDirectoryPicker/i.test(message)
+  );
+}
+
+/**
  * Recursively read a local folder via the modern File System Access API (`window.showDirectoryPicker`),
- * returning null if the user cancels or if the browser does not support it.
+ * returning null if the user cancels or if the browsing context cannot show a File System Access picker.
  */
 export async function pickDirectoryWithFsAccess(): Promise<{
   label: string;
   files: VirtualProjectFile[];
   skippedFiles: SkippedProjectFile[];
 } | null> {
-  if (typeof window === 'undefined' || !('showDirectoryPicker' in window)) {
+  if (!canUseShowDirectoryPicker()) {
     return null;
   }
 

@@ -23,7 +23,9 @@ import { withBasePath } from '@/lib/basePath';
 import { ProjectSimulatorSession } from '@/lib/projectSim/projectSession';
 import { planLiveServerListeners } from '@/lib/projectSim/liveServerPlanner';
 import {
+  canUseShowDirectoryPicker,
   fetchBuiltinProjectExample,
+  isDirectoryPickerSecurityError,
   listBuiltinProjectExamples,
   pickDirectoryWithFsAccess,
   readProjectFilesFromFileList,
@@ -385,16 +387,21 @@ export default function ProjectSimulatorView({
   };
 
   const handleSwitchFolder = async () => {
-    if (typeof window !== 'undefined' && 'showDirectoryPicker' in window) {
+    if (canUseShowDirectoryPicker()) {
       try {
         const picked = await pickDirectoryWithFsAccess();
         if (picked && picked.files.length > 0) {
           initializeSessionFromFiles(picked.label, picked.files, picked.skippedFiles);
         }
+        return;
       } catch (err) {
+        if (isDirectoryPickerSecurityError(err)) {
+          folderFallbackRef.current?.click();
+          return;
+        }
         setLoadError(err instanceof Error ? err.message : String(err));
+        return;
       }
-      return;
     }
     folderFallbackRef.current?.click();
   };
@@ -403,9 +410,13 @@ export default function ProjectSimulatorView({
     const fileList = Array.from(e.target.files ?? []);
     e.target.value = '';
     if (fileList.length === 0) return;
-    const res = await readProjectFilesFromFileList(fileList);
-    if (res.files.length > 0) {
-      initializeSessionFromFiles(res.label, res.files, res.skippedFiles);
+    try {
+      const res = await readProjectFilesFromFileList(fileList);
+      if (res.files.length > 0) {
+        initializeSessionFromFiles(res.label, res.files, res.skippedFiles);
+      }
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : String(err));
     }
   };
 

@@ -17,6 +17,8 @@ import {
 import type { Locale } from '@/lib/saga/i18n';
 import type { BuiltinExampleSummary } from '@/lib/projectSim/browserFileLoader';
 import {
+  canUseShowDirectoryPicker,
+  isDirectoryPickerSecurityError,
   pickDirectoryWithFsAccess,
   readProjectFilesFromDataTransfer,
   readProjectFilesFromFileList,
@@ -53,7 +55,7 @@ export default function ProjectOnboarding({
 
   const handleSelectFolder = async () => {
     setLocalError(null);
-    if (typeof window !== 'undefined' && 'showDirectoryPicker' in window) {
+    if (canUseShowDirectoryPicker()) {
       setReadingLocal(true);
       try {
         const picked = await pickDirectoryWithFsAccess();
@@ -66,12 +68,18 @@ export default function ProjectOnboarding({
               : 'No YAML/JSON/JS/Java project files found in the selected directory.'
           );
         }
+        return;
       } catch (err) {
+        if (isDirectoryPickerSecurityError(err)) {
+          setReadingLocal(false);
+          dirInputRef.current?.click();
+          return;
+        }
         setLocalError(err instanceof Error ? err.message : String(err));
+        return;
       } finally {
         setReadingLocal(false);
       }
-      return;
     }
     dirInputRef.current?.click();
   };

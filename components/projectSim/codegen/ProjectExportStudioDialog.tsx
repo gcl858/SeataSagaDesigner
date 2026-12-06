@@ -19,7 +19,12 @@ import type { Locale } from '@/lib/saga/i18n';
 import { withBasePath } from '@/lib/basePath';
 import type { ProjectSimulatorSession } from '@/lib/projectSim/projectSession';
 import { loadProjectBundle } from '@/lib/projectSim/projectLoader';
-import { pickDirectoryWithFsAccess } from '@/lib/projectSim/browserFileLoader';
+import {
+  canUseShowDirectoryPicker,
+  isDirectoryPickerSecurityError,
+  pickDirectoryWithFsAccess,
+  readProjectFilesFromFileList,
+} from '@/lib/projectSim/browserFileLoader';
 import type { LoadedProjectBundle } from '@/lib/projectSim/types';
 import {
   DEFAULT_CODEGEN_OPTIONS,
@@ -136,6 +141,7 @@ export default function ProjectExportStudioDialog({
 
   // Target folder handle for direct write / merge via File System Access API
   const targetDirHandleRef = useRef<DirectoryHandleLike | null>(null);
+  const extraFeatureDirInputRef = useRef<HTMLInputElement>(null);
   const [targetDirLabel, setTargetDirLabel] = useState<string | null>(null);
   const [existingTargetFiles, setExistingTargetFiles] = useState<Record<string, string> | null>(null);
   const [writeBusy, setWriteBusy] = useState(false);
@@ -229,33 +235,77 @@ export default function ProjectExportStudioDialog({
     );
   };
 
+  const appendExtraFeatureFromFiles = (
+    label: string,
+    files: { path: string; content: string }[]
+  ) => {
+    if (files.length === 0) return;
+    const bundle = loadProjectBundle(files, label);
+    setExtraBundles((prev) => {
+      const filtered = prev.filter((b) => b.feature.id !== bundle.feature.id);
+      return [...filtered, bundle];
+    });
+    setOptions((prev) => ({ ...prev, packageMode: 'multi-feature-workspace' }));
+    setStatusNotice(
+      isZh
+        ? `已加入額外 Feature：${bundle.feature.id}`
+        : `Added extra feature: ${bundle.feature.id}`
+    );
+  };
+
   const handleAddExtraFeatureFolder = async () => {
+    if (canUseShowDirectoryPicker()) {
+      try {
+        const picked = await pickDirectoryWithFsAccess();
+        if (picked && picked.files.length > 0) {
+          appendExtraFeatureFromFiles(picked.label, picked.files);
+        }
+        return;
+      } catch (err) {
+        if (isDirectoryPickerSecurityError(err)) {
+          extraFeatureDirInputRef.current?.click();
+          return;
+        }
+        setStatusNotice(err instanceof Error ? err.message : String(err));
+        return;
+      }
+    }
+    extraFeatureDirInputRef.current?.click();
+  };
+
+  const handleExtraFeatureFolderFallbackChange = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const fileList = Array.from(e.target.files ?? []);
+    e.target.value = '';
+    if (fileList.length === 0) return;
     try {
-      const picked = await pickDirectoryWithFsAccess();
-      if (!picked || picked.files.length === 0) return;
-      const bundle = loadProjectBundle(picked.files, picked.label);
-      setExtraBundles((prev) => {
-        const filtered = prev.filter((b) => b.feature.id !== bundle.feature.id);
-        return [...filtered, bundle];
-      });
-      setOptions((prev) => ({ ...prev, packageMode: 'multi-feature-workspace' }));
-      setStatusNotice(
-        isZh
-          ? `已加入額外 Feature：${bundle.feature.id}`
-          : `Added extra feature: ${bundle.feature.id}`
-      );
+      const result = await readProjectFilesFromFileList(fileList);
+      if (result.files.length === 0) {
+        setStatusNotice(
+          isZh
+            ? '所選目錄中未找到可用的 Feature 專案檔案。'
+            : 'No valid feature project files found in the selected directory.'
+        );
+      } else {
+        appendExtraFeatureFromFiles(result.label, result.files);
+      }
     } catch (err) {
       setStatusNotice(err instanceof Error ? err.message : String(err));
     }
   };
 
+  const showDirectWriteUnavailableNotice = () => {
+    setStatusNotice(
+      isZh
+        ? '目前環境（如嵌入式預覽視窗或不支援 File System Access API 的瀏覽器）無法直接寫入本機資料夾；請於獨立分頁開啟，或改用「下載可執行專案 ZIP」後執行 scripts/register-feature.sh。'
+        : 'Direct local directory write is unavailable in this environment (e.g. embedded cross-origin iframe or unsupported browser). Open in a standalone tab, or download the ZIP and run scripts/register-feature.sh.'
+    );
+  };
+
   const handlePickTargetFolder = async () => {
-    if (typeof window === 'undefined' || !('showDirectoryPicker' in window)) {
-      setStatusNotice(
-        isZh
-          ? '此瀏覽器不支援直接存取本機資料夾，請改用「下載 ZIP」後執行 scripts/register-feature.sh。'
-          : 'This browser does not support File System Access API; download ZIP and run scripts/register-feature.sh.'
-      );
+    if (!canUseShowDirectoryPicker()) {
+      showDirectWriteUnavailableNotice();
       return;
     }
     try {
@@ -268,8 +318,11 @@ export default function ProjectExportStudioDialog({
       setExistingTargetFiles(existing);
       setWriteResultMsg(null);
       setActiveTab('merge');
-    } catch {
-      // User cancelled picker
+    } catch (err) {
+      if (isDirectoryPickerSecurityError(err)) {
+        showDirectWriteUnavailableNotice();
+      }
+      // Otherwise user cancelled picker
     }
   };
 
@@ -378,6 +431,14 @@ export default function ProjectExportStudioDialog({
       data-testid="project-export-studio-dialog"
       className="m-auto w-[96vw] max-w-[1260px] h-[88vh] max-h-[900px] p-0 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-2xl backdrop:bg-slate-950/60 overflow-hidden"
     >
+      <input
+        ref={extraFeatureDirInputRef}
+        type="file"
+        multiple
+        {...({ webkitdirectory: '', directory: '' } as Record<string, string>)}
+        className="hidden"
+        onChange={handleExtraFeatureFolderFallbackChange}
+      />
       <div className="flex flex-col h-full">
         {/* Top Studio Header */}
         <div className="px-5 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 shrink-0 bg-white dark:bg-slate-900">
