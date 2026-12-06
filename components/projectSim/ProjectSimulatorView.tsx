@@ -73,6 +73,7 @@ export default function ProjectSimulatorView({
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const [session, setSession] = useState<ProjectSimulatorSession | null>(null);
+  const [sessionNonce, setSessionNonce] = useState(0);
   const [activeTab, setActiveTab] = useState<ProjectSimTab>('api-flow');
   const [revision, setRevision] = useState(0);
   const [syncWithDesigner, setSyncWithDesigner] = useState(false);
@@ -352,6 +353,7 @@ export default function ProjectSimulatorView({
       });
       nextSession.setDesignerSync(syncWithDesigner, designerRegistry);
       setSession(nextSession);
+      setSessionNonce((n) => n + 1);
       setActiveExecution(null);
       setActiveSimResult(null);
       setFocusedMockOp(null);
@@ -876,10 +878,19 @@ export default function ProjectSimulatorView({
         aria-labelledby={`proj-sim-tab-${activeTab}`}
         className="flex-1 flex min-h-0 overflow-hidden"
       >
-        {activeTab === 'api-flow' && (
+        <div
+          className={
+            activeTab === 'api-flow'
+              ? 'flex-1 flex min-w-0 min-h-0 overflow-hidden'
+              : 'hidden'
+          }
+          aria-hidden={activeTab !== 'api-flow'}
+        >
           <EntryApiFlowWorkspace
+            key={sessionNonce}
             session={session}
             locale={locale}
+            isActive={activeTab === 'api-flow'}
             activeExecution={activeExecution}
             activeSimResult={activeSimResult}
             livePortMap={livePortMap}
@@ -897,7 +908,7 @@ export default function ProjectSimulatorView({
             onInspectSourceFile={handleInspectSourceFile}
             onStateMutated={bumpState}
           />
-        )}
+        </div>
 
         {activeTab === 'mocks' && (
           <ExternalMockServerPanel

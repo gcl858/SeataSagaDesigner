@@ -61,6 +61,7 @@ import DataSourceChip from './DataSourceChip';
 interface EntryApiFlowWorkspaceProps {
   session: ProjectSimulatorSession;
   locale: Locale;
+  isActive?: boolean;
   activeExecution: EntryExecutionResponse | null;
   activeSimResult: SimulationResult | null;
   livePortMap?: Record<number, number>;
@@ -96,6 +97,7 @@ function httpStatusBadgeClass(code: number): string {
 export default function EntryApiFlowWorkspace({
   session,
   locale,
+  isActive = true,
   activeExecution,
   activeSimResult,
   livePortMap,
@@ -203,7 +205,7 @@ export default function EntryApiFlowWorkspace({
   const [dockFullscreen, setDockFullscreen] = useState(false);
 
   useEffect(() => {
-    if (!workspaceFullscreen && !dockFullscreen) return;
+    if (!isActive || (!workspaceFullscreen && !dockFullscreen)) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (dockFullscreen) {
@@ -215,7 +217,7 @@ export default function EntryApiFlowWorkspace({
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [workspaceFullscreen, dockFullscreen]);
+  }, [isActive, workspaceFullscreen, dockFullscreen]);
 
   // Canvas navigation & simulation playback state
   const [navStack, setNavStack] = useState<Array<{ machineName: string; viaNodeName?: string }>>(() =>
@@ -279,9 +281,37 @@ export default function EntryApiFlowWorkspace({
     setNestedFieldDrafts({});
   };
 
-  // Auto-play timer
+  // Sync root machine view when an external simulation replay is loaded from another tab
+  const [prevActiveSimResult, setPrevActiveSimResult] =
+    useState<SimulationResult | null>(activeSimResult);
+  if (activeSimResult !== prevActiveSimResult) {
+    setPrevActiveSimResult(activeSimResult);
+    if (isPlaying) {
+      setIsPlaying(false);
+    }
+    if (
+      activeSimResult?.rootMachineName &&
+      machineGraphs[activeSimResult.rootMachineName]
+    ) {
+      const curName = navStack[navStack.length - 1]?.machineName;
+      if (navStack.length !== 1 || curName !== activeSimResult.rootMachineName) {
+        setNavStack([{ machineName: activeSimResult.rootMachineName }]);
+      }
+    }
+  }
+
+  // Pause playback when leaving the API & Flow tab
+  const [prevIsActive, setPrevIsActive] = useState<boolean>(isActive);
+  if (isActive !== prevIsActive) {
+    setPrevIsActive(isActive);
+    if (!isActive && isPlaying) {
+      setIsPlaying(false);
+    }
+  }
+
+  // Auto-play timer (automatically paused while tab is hidden)
   useEffect(() => {
-    if (!isPlaying || !activeSimResult || activeSimResult.steps.length === 0) return;
+    if (!isActive || !isPlaying || !activeSimResult || activeSimResult.steps.length === 0) return;
     const intervalMs = Math.round(700 / playSpeed);
     const timer = window.setInterval(() => {
       setStepSelection((prev) => {
@@ -308,7 +338,7 @@ export default function EntryApiFlowWorkspace({
       });
     }, intervalMs);
     return () => window.clearInterval(timer);
-  }, [isPlaying, playSpeed, activeSimResult, autoFollow, machineGraphs]);
+  }, [isActive, isPlaying, playSpeed, activeSimResult, autoFollow, machineGraphs]);
 
   const activeMachineName =
     navStack[navStack.length - 1]?.machineName ??

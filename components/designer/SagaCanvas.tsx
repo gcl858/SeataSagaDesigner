@@ -360,10 +360,11 @@ export default function SagaCanvas({
     [pan, zoom]
   );
 
-  const handleFitView = useCallback(() => {
+  const handleFitView = useCallback((): boolean => {
     cancelPanAnimation();
     const rect = containerRef.current?.getBoundingClientRect();
-    if (!rect || graph.nodes.length === 0) return;
+    if (!rect || rect.width < 10 || rect.height < 10) return false;
+    if (graph.nodes.length === 0) return true;
     const minX = Math.min(...graph.nodes.map((n) => n.x));
     const minY = Math.min(...graph.nodes.map((n) => n.y));
     const maxX = Math.max(...graph.nodes.map((n) => n.x + n.width));
@@ -376,21 +377,53 @@ export default function SagaCanvas({
     );
     const nextPanX = (rect.width - (maxX - minX) * nextZoom) / 2 - minX * nextZoom;
     const nextPanY = (rect.height - (maxY - minY) * nextZoom) / 2 - minY * nextZoom;
-    setZoom(Number(nextZoom.toFixed(2)));
-    setPan({ x: Math.round(nextPanX), y: Math.round(nextPanY) });
+    const roundedZoom = Number(nextZoom.toFixed(2));
+    const nextPan = { x: Math.round(nextPanX), y: Math.round(nextPanY) };
+    zoomRef.current = roundedZoom;
+    panRef.current = nextPan;
+    setZoom(roundedZoom);
+    setPan(nextPan);
+    return true;
   }, [graph.nodes, cancelPanAnimation]);
 
   const didAutoFitRef = useRef<string | null>(null);
+  const pendingAutoFitKeyRef = useRef<string | null>(null);
+
   useEffect(() => {
     const key = `${activeMachineKey ?? ''}:${graph.meta.name}:${graph.meta.version}`;
-    if (didAutoFitRef.current !== key) {
-      didAutoFitRef.current = key;
-      const timer = requestAnimationFrame(() => {
-        handleFitView();
-      });
-      return () => cancelAnimationFrame(timer);
+    if (didAutoFitRef.current === key) {
+      pendingAutoFitKeyRef.current = null;
+      return;
     }
+    pendingAutoFitKeyRef.current = key;
+    const timer = requestAnimationFrame(() => {
+      if (handleFitView()) {
+        didAutoFitRef.current = key;
+        pendingAutoFitKeyRef.current = null;
+      }
+    });
+    return () => cancelAnimationFrame(timer);
   }, [activeMachineKey, graph.meta.name, graph.meta.version, handleFitView]);
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      if (!entry) return;
+      const { width, height } = entry.contentRect;
+      if (width < 10 || height < 10) return;
+      const pendingKey = pendingAutoFitKeyRef.current;
+      if (pendingKey && didAutoFitRef.current !== pendingKey) {
+        if (handleFitView()) {
+          didAutoFitRef.current = pendingKey;
+          pendingAutoFitKeyRef.current = null;
+        }
+      }
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [handleFitView]);
 
   const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
     cancelPanAnimation();
