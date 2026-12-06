@@ -1,4 +1,10 @@
 import { ChoiceClauseEvaluation } from './types';
+import {
+  SpelTypeHandle,
+  invokeStaticTypeMethod,
+  readStaticTypeProperty,
+  resolveAllowedSpelType,
+} from './spelJavaTypes';
 
 type TokenKind =
   | 'NUMBER'
@@ -27,7 +33,7 @@ interface Token {
 }
 
 const MULTI_CHAR_OPS = ['==', '!=', '>=', '<=', '&&', '||'] as const;
-const SINGLE_CHAR_OPS = new Set(['>', '<', '!', '+', '-', '*', '/']);
+const SINGLE_CHAR_OPS = new Set(['>', '<', '!', '+', '-', '*', '/', '%']);
 
 function tokenize(input: string): Token[] {
   const tokens: Token[] = [];
@@ -59,6 +65,19 @@ function tokenize(input: string): Token[] {
         i = closeIdx + 1;
         continue;
       }
+    }
+
+    // $.T(...) or $.(...) / $.!... — Seata SpEL expression prefix before type ref or expression
+    if (
+      input.startsWith('$.', i) &&
+      (input.startsWith('$.T(', i) ||
+        input[i + 2] === '(' ||
+        input[i + 2] === '!' ||
+        input[i + 2] === "'" ||
+        input[i + 2] === '"')
+    ) {
+      i += 2;
+      continue;
     }
 
     // $.varName
@@ -463,11 +482,13 @@ class SpelParser {
     let left = this.parseCast();
     while (
       this.peek().kind === 'OP' &&
-      (this.peek().value === '*' || this.peek().value === '/')
+      (this.peek().value === '*' || this.peek().value === '/' || this.peek().value === '%')
     ) {
       const op = this.consume().value;
       const right = this.parseCast();
-      left = op === '*' ? Number(left) * Number(right) : Number(left) / Number(right);
+      if (op === '*') left = Number(left) * Number(right);
+      else if (op === '/') left = Number(left) / Number(right);
+      else left = Number(left) % Number(right);
     }
     return left;
   }
@@ -546,7 +567,13 @@ class SpelParser {
 
           label += `${safe ? '?.' : '.'}${propName}(${argLabels.join(', ')})`;
 
-          if (val === null || val === undefined) {
+          if (val instanceof SpelTypeHandle) {
+            try {
+              val = invokeStaticTypeMethod(val.className, propName, args);
+            } catch {
+              val = undefined;
+            }
+          } else if (val === null || val === undefined) {
             val = undefined;
           } else if (propName === 'get' && args.length >= 1) {
             val = getPropertySafe(val, args[0]);
@@ -558,6 +585,8 @@ class SpelParser {
             } else {
               val = true;
             }
+          } else if (propName === 'isBlank' && typeof val === 'string') {
+            val = val.trim().length === 0;
           } else if (propName === 'size' || propName === 'length') {
             if (Array.isArray(val) || typeof val === 'string') {
               val = val.length;
@@ -574,16 +603,57 @@ class SpelParser {
             val =
               typeof val === 'object' &&
               Object.prototype.hasOwnProperty.call(val, String(args[0]));
+          } else if (propName === 'substring' && typeof val === 'string') {
+            val =
+              args.length >= 2
+                ? val.substring(Number(args[0]), Number(args[1]))
+                : val.substring(Number(args[0]));
+          } else if (propName === 'toUpperCase' && typeof val === 'string') {
+            val = val.toUpperCase();
+          } else if (propName === 'toLowerCase' && typeof val === 'string') {
+            val = val.toLowerCase();
+          } else if (propName === 'startsWith' && typeof val === 'string') {
+            val = val.startsWith(String(args[0] ?? ''));
+          } else if (propName === 'endsWith' && typeof val === 'string') {
+            val = val.endsWith(String(args[0] ?? ''));
+          } else if (propName === 'equals' && typeof val === 'string') {
+            val = val === String(args[0] ?? '');
+          } else if (propName === 'equalsIgnoreCase' && typeof val === 'string') {
+            val = val.toLowerCase() === String(args[0] ?? '').toLowerCase();
+          } else if (propName === 'replace' && typeof val === 'string') {
+            val = val.replaceAll(String(args[0] ?? ''), String(args[1] ?? ''));
+          } else if (propName === 'charAt' && typeof val === 'string') {
+            val = val.charAt(Number(args[0]));
+          } else if (propName === 'indexOf' && typeof val === 'string') {
+            val =
+              args.length >= 2
+                ? val.indexOf(String(args[0] ?? ''), Number(args[1]))
+                : val.indexOf(String(args[0] ?? ''));
+          } else if (propName === 'lastIndexOf' && typeof val === 'string') {
+            val =
+              args.length >= 2
+                ? val.lastIndexOf(String(args[0] ?? ''), Number(args[1]))
+                : val.lastIndexOf(String(args[0] ?? ''));
+          } else if (propName === 'concat' && typeof val === 'string') {
+            val = val + String(args[0] ?? '');
           } else if (propName === 'toString') {
             val = String(val);
-          } else if (propName === 'trim' && typeof val === 'string') {
+          } else if ((propName === 'trim' || propName === 'strip') && typeof val === 'string') {
             val = val.trim();
           } else {
             val = undefined;
           }
         } else {
           label += `${safe ? '?.' : '.'}${propName}`;
-          val = getPropertySafe(val, propName);
+          if (val instanceof SpelTypeHandle) {
+            try {
+              val = readStaticTypeProperty(val.className, propName);
+            } catch {
+              val = undefined;
+            }
+          } else {
+            val = getPropertySafe(val, propName);
+          }
         }
         isTracked = true;
       } else if (tok.kind === 'LBRACKET') {
@@ -683,6 +753,28 @@ class SpelParser {
     }
 
     if (tok.kind === 'IDENT') {
+      if (tok.value === 'T' && this.peek(1).kind === 'LPAREN') {
+        this.consume(); // 'T'
+        this.consume(); // '('
+        const parts: string[] = [];
+        if (this.peek().kind === 'IDENT') {
+          parts.push(this.consume().value);
+          while (this.peek().kind === 'DOT') {
+            this.consume();
+            if (this.peek().kind === 'IDENT') {
+              parts.push(this.consume().value);
+            }
+          }
+        }
+        if (this.peek().kind === 'RPAREN') this.consume();
+        const rawClassName = parts.join('.');
+        const canonical = resolveAllowedSpelType(rawClassName);
+        return {
+          value: canonical ? new SpelTypeHandle(canonical) : undefined,
+          label: `T(${rawClassName})`,
+          tracked: false,
+        };
+      }
       this.consume();
       if (tok.value === 'true') return { value: true, label: 'true', tracked: false };
       if (tok.value === 'false') return { value: false, label: 'false', tracked: false };

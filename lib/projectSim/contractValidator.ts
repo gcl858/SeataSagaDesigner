@@ -311,6 +311,87 @@ export function validateProjectContracts(
           }
         }
       }
+
+      // 4C. Static StateLang SpEL validation (Input, Output, Status)
+      const checkSpelField = (fieldPath: string, rawExpr: string) => {
+        const trimmed = rawExpr.trim();
+        if (!trimmed || trimmed === '$.#root' || trimmed === '$.$' || trimmed === '$' || trimmed === '#root') {
+          return;
+        }
+        const normalizedForInspect = trimmed.replace(/\$Return\b/g, '#root');
+        const insp = inspectSpelRule(normalizedForInspect);
+        if (!insp.valid) {
+          addIssue({
+            ruleId: 'SL-SPEL-01',
+            severity: 'error',
+            category: 'statelang',
+            file,
+            target: `${mName}.${node.name} (${fieldPath})`,
+            message: `節點 '${node.name}' 的 ${fieldPath} SpringEL 無法解析：${insp.error}（表達式：${trimmed}）`,
+            messageEn: `Node '${node.name}' ${fieldPath} SpEL parse error: ${insp.error} (expression: ${trimmed})`,
+          });
+        }
+      };
+
+      const walkTemplateForSpel = (val: unknown, path: string) => {
+        if (typeof val === 'string') {
+          if (val.trim().startsWith('$.')) {
+            checkSpelField(path, val);
+          }
+          return;
+        }
+        if (Array.isArray(val)) {
+          val.forEach((item, idx) => walkTemplateForSpel(item, `${path}[${idx}]`));
+          return;
+        }
+        if (val && typeof val === 'object') {
+          for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+            walkTemplateForSpel(v, `${path}.${k}`);
+          }
+        }
+      };
+
+      const parsedInputForSpel = safeParseJson<unknown[]>(node.inputJson);
+      if (Array.isArray(parsedInputForSpel)) {
+        parsedInputForSpel.forEach((item, idx) => walkTemplateForSpel(item, `Input[${idx}]`));
+      }
+
+      const parsedOutputForSpel = safeParseJson<Record<string, unknown>>(node.outputJson);
+      if (parsedOutputForSpel && typeof parsedOutputForSpel === 'object' && !Array.isArray(parsedOutputForSpel)) {
+        for (const [k, v] of Object.entries(parsedOutputForSpel)) {
+          if (typeof v === 'string' && v.trim().startsWith('$.')) {
+            checkSpelField(`Output.${k}`, v);
+          }
+        }
+      }
+
+      if (node.statusMap && node.statusMap.length > 0) {
+        for (const rule of node.statusMap) {
+          const cond = rule.key.trim();
+          if (cond && !cond.startsWith('$Exception{')) {
+            checkSpelField(`Status → ${rule.value}`, cond);
+          }
+        }
+      }
+    }
+
+    // 4D. Static Choice edge SpEL validation
+    for (const edge of graph.edges) {
+      if (edge.type === 'Choice' && edge.expression && edge.expression.trim()) {
+        const expr = edge.expression.trim();
+        const insp = inspectSpelRule(expr);
+        if (!insp.valid) {
+          addIssue({
+            ruleId: 'SL-SPEL-01',
+            severity: 'error',
+            category: 'statelang',
+            file,
+            target: `${mName}.${edge.source} → ${edge.target}`,
+            message: `Choice 節點 '${edge.source}' 分支條件 SpringEL 無法解析：${insp.error}（表達式：${expr}）`,
+            messageEn: `Choice '${edge.source}' branch SpEL parse error: ${insp.error} (expression: ${expr})`,
+          });
+        }
+      }
     }
   }
 

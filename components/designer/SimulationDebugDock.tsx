@@ -93,7 +93,7 @@ export default function SimulationDebugDock({
   const [contextSearch, setContextSearch] = useState('');
   const [showFullSnapshot, setShowFullSnapshot] = useState(false);
 
-  const steps = result?.steps ?? [];
+  const steps = useMemo(() => result?.steps ?? [], [result]);
   const safeIndex =
     steps.length > 0
       ? Math.max(
@@ -133,6 +133,16 @@ export default function SimulationDebugDock({
   const isZh = locale === 'zh-TW';
   const isExpanded = open || isFullscreen;
 
+  const firstSpelErrorStepIdx = useMemo(
+    () => steps.findIndex((s) => (s.spelErrors?.length ?? 0) > 0),
+    [steps]
+  );
+  const totalRunSpelErrors = useMemo(() => {
+    if (result?.spelErrors) return result.spelErrors.length;
+    return steps.reduce((acc, s) => acc + (s.spelErrors?.length ?? 0), 0);
+  }, [result, steps]);
+  const activeStepSpelErrors = activeStep?.spelErrors ?? [];
+
   return (
     <section
       aria-label={isZh ? '模擬除錯檢視器' : 'Simulation Debugger Dock'}
@@ -171,6 +181,31 @@ export default function SimulationDebugDock({
             )}
             <span>{isZh ? '除錯時間軸與診斷' : 'Debug Timeline & Inspector'}</span>
           </button>
+
+          {totalRunSpelErrors > 0 && (
+            <button
+              type="button"
+              data-testid="btn-jump-spel-error"
+              onClick={() => {
+                if (!open) onToggleOpen();
+                if (firstSpelErrorStepIdx >= 0) onSelectStep(firstSpelErrorStepIdx);
+                setActiveTab('evaluation');
+              }}
+              title={
+                isZh
+                  ? '跳轉至發生 SpringEL 解析錯誤的步驟'
+                  : 'Jump to the first step with SpringEL errors'
+              }
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-red-100 dark:bg-red-950/70 border border-red-300 dark:border-red-800 text-[11px] font-semibold text-red-700 dark:text-red-300 hover:bg-red-200/80 dark:hover:bg-red-900/70 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <AlertTriangle className="w-3 h-3 shrink-0" />
+              <span>
+                {isZh
+                  ? `SpEL 錯誤 (${totalRunSpelErrors})`
+                  : `SpEL Errors (${totalRunSpelErrors})`}
+              </span>
+            </button>
+          )}
 
           {activeStep && safeIndex !== null && (
             <div className="hidden sm:flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400 font-mono truncate">
@@ -248,7 +283,17 @@ export default function SimulationDebugDock({
               {(
                 [
                   { id: 'context', zh: 'Context 差異', en: 'Context Diff' },
-                  { id: 'evaluation', zh: '決策與求值', en: 'Evaluation' },
+                  {
+                    id: 'evaluation',
+                    zh:
+                      activeStepSpelErrors.length > 0
+                        ? `決策與求值 (${activeStepSpelErrors.length} 錯誤)`
+                        : '決策與求值',
+                    en:
+                      activeStepSpelErrors.length > 0
+                        ? `Evaluation (${activeStepSpelErrors.length} err)`
+                        : 'Evaluation',
+                  },
                   { id: 'stack', zh: '補償與堆疊', en: 'Comp & Stack' },
                   ...(externalTrafficLogs !== undefined
                     ? [
@@ -347,12 +392,15 @@ export default function SimulationDebugDock({
                             ? 'bg-sky-500 dark:bg-sky-400'
                             : 'bg-emerald-500 dark:bg-emerald-400';
 
+                  const hasSpelErr = (s.spelErrors?.length ?? 0) > 0;
                   return (
                     <button
                       key={s.stepNumber}
                       type="button"
                       onClick={() => onSelectStep(idx)}
-                      title={`#${s.stepNumber} [${s.machineName}] ${s.nodeName} (${s.status})`}
+                      title={`#${s.stepNumber} [${s.machineName}] ${s.nodeName} (${s.status})${
+                        hasSpelErr ? ` · ${s.spelErrors!.length} SpEL error(s)` : ''
+                      }`}
                       className={`relative h-5 min-w-[14px] flex-1 max-w-[44px] rounded-[3px] transition-all cursor-pointer flex items-center justify-center ${
                         isCurrent
                           ? 'ring-2 ring-blue-600 dark:ring-blue-400 ring-offset-1 dark:ring-offset-slate-900 z-10 opacity-100'
@@ -364,6 +412,12 @@ export default function SimulationDebugDock({
                       <span className="text-[10px] font-mono font-semibold text-white tabular-nums leading-none">
                         {s.stepNumber}
                       </span>
+                      {hasSpelErr && (
+                        <span
+                          aria-label="SpEL Error"
+                          className="absolute -top-1 -left-0.5 w-2 h-2 rounded-full bg-red-600 border border-white dark:border-slate-900"
+                        />
+                      )}
                       {s.hitBreakpoint && (
                         <span
                           aria-label="Breakpoint"
@@ -392,6 +446,31 @@ export default function SimulationDebugDock({
               {/* TAB 1: CONTEXT DIFF & SNAPSHOT */}
               {activeTab === 'context' && (
                 <div className="space-y-2.5">
+                  {activeStepSpelErrors.length > 0 && (
+                    <div className="p-2.5 rounded-md border border-red-300 dark:border-red-800 bg-red-50/80 dark:bg-red-950/40 flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <div className="flex items-start gap-2 min-w-0">
+                        <AlertTriangle className="w-4 h-4 text-red-600 dark:text-red-400 shrink-0 mt-0.5" />
+                        <div className="min-w-0">
+                          <div className="font-semibold text-red-800 dark:text-red-200">
+                            {isZh
+                              ? `本步驟有 ${activeStepSpelErrors.length} 筆 SpringEL 解析／執行錯誤`
+                              : `${activeStepSpelErrors.length} SpringEL parse/eval error(s) in this step`}
+                          </div>
+                          <div className="font-mono text-[11px] text-red-700 dark:text-red-300 truncate">
+                            {activeStepSpelErrors[0].path}: {activeStepSpelErrors[0].message}
+                          </div>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('evaluation')}
+                        className="px-2 py-1 rounded bg-red-600 hover:bg-red-700 text-white text-[11px] font-medium cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        {isZh ? '檢視詳細錯誤' : 'Inspect Details'}
+                      </button>
+                    </div>
+                  )}
+
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
                       <span className="font-semibold text-slate-800 dark:text-slate-100">
@@ -555,6 +634,79 @@ export default function SimulationDebugDock({
               {/* TAB 2: CHOICE / STATUS / INPUT-OUTPUT EVALUATION */}
               {activeTab === 'evaluation' && (
                 <div className="space-y-3">
+                  {/* Detailed SpringEL Parse / Evaluation Errors */}
+                  {activeStepSpelErrors.length > 0 && (
+                    <div
+                      data-testid="spel-error-diagnostics"
+                      className="space-y-2 rounded-md border border-red-300 dark:border-red-800 bg-red-50/70 dark:bg-red-950/35 p-2.5"
+                    >
+                      <div className="flex items-center gap-1.5 text-xs font-semibold text-red-800 dark:text-red-200">
+                        <AlertTriangle className="w-3.5 h-3.5 text-red-600 dark:text-red-400 shrink-0" />
+                        <span>
+                          {isZh
+                            ? `SpringEL 解析／執行錯誤詳細資訊 (${activeStepSpelErrors.length})`
+                            : `SpringEL Parse / Evaluation Errors (${activeStepSpelErrors.length})`}
+                        </span>
+                      </div>
+                      <div className="space-y-2">
+                        {activeStepSpelErrors.map((err, eIdx) => (
+                          <div
+                            key={`${err.scope}-${err.path}-${eIdx}`}
+                            className="rounded border border-red-200 dark:border-red-900/80 bg-white dark:bg-slate-900 p-2 space-y-1.5 text-xs"
+                          >
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="px-1.5 py-0.5 rounded bg-red-100 dark:bg-red-950 text-red-700 dark:text-red-300 font-mono text-[10px] font-bold">
+                                {err.scope}
+                              </span>
+                              <span className="font-mono text-[11px] font-semibold text-slate-800 dark:text-slate-100 break-all">
+                                {err.path}
+                              </span>
+                              {err.position !== undefined && (
+                                <span className="font-mono text-[10px] text-red-600 dark:text-red-400">
+                                  {isZh ? `位置 ${err.position}` : `pos ${err.position}`}
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[11px] font-medium text-red-700 dark:text-red-300 break-words">
+                              {err.message}
+                            </div>
+                            <div className="space-y-1.5 font-mono text-[11px]">
+                              <div className="p-1.5 rounded bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 overflow-x-auto">
+                                <div className="font-sans text-[10px] text-slate-400 select-none mb-0.5">
+                                  {isZh ? '原始表達式' : 'Raw Expression'}
+                                </div>
+                                <div className="whitespace-pre">{err.expression}</div>
+                                {!err.normalizedExpression &&
+                                  err.position !== undefined &&
+                                  err.position >= 0 &&
+                                  err.position <= err.expression.length && (
+                                    <div className="whitespace-pre text-red-600 dark:text-red-400 font-bold">
+                                      {' '.repeat(err.position)}^
+                                    </div>
+                                  )}
+                              </div>
+                              {err.normalizedExpression && (
+                                <div className="p-1.5 rounded bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 overflow-x-auto">
+                                  <div className="font-sans text-[10px] text-slate-400 select-none mb-0.5">
+                                    {isZh ? '正規化 SpEL' : 'Normalized SpEL'}
+                                  </div>
+                                  <div className="whitespace-pre">{err.normalizedExpression}</div>
+                                  {err.position !== undefined &&
+                                    err.position >= 0 &&
+                                    err.position <= err.normalizedExpression.length && (
+                                      <div className="whitespace-pre text-red-600 dark:text-red-400 font-bold">
+                                        {' '.repeat(err.position)}^
+                                      </div>
+                                    )}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
                   {/* Choice Branch Evaluation Table */}
                   {activeStep.choiceEvaluations &&
                   activeStep.choiceEvaluations.length > 0 ? (
@@ -573,14 +725,18 @@ export default function SimulationDebugDock({
                           <div
                             key={`${branch.edgeId}-${bIdx}`}
                             className={`p-2.5 text-xs ${
-                              branch.matched
-                                ? 'bg-emerald-50/60 dark:bg-emerald-950/25'
-                                : 'bg-white dark:bg-slate-900'
+                              branch.error
+                                ? 'bg-red-50/70 dark:bg-red-950/30'
+                                : branch.matched
+                                  ? 'bg-emerald-50/60 dark:bg-emerald-950/25'
+                                  : 'bg-white dark:bg-slate-900'
                             }`}
                           >
                             <div className="flex items-center justify-between gap-2">
                               <div className="flex items-center gap-2 min-w-0 font-mono">
-                                {branch.matched ? (
+                                {branch.error ? (
+                                  <AlertTriangle className="w-3.5 h-3.5 text-red-600 dark:text-red-400 shrink-0" />
+                                ) : branch.matched ? (
                                   <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
                                 ) : (
                                   <XCircle className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500 shrink-0" />
@@ -594,12 +750,14 @@ export default function SimulationDebugDock({
                               <div className="flex items-center gap-2 font-mono text-[11px] shrink-0">
                                 <span
                                   className={
-                                    branch.matched
-                                      ? 'text-emerald-700 dark:text-emerald-400 font-semibold'
-                                      : 'text-slate-400 dark:text-slate-500'
+                                    branch.error
+                                      ? 'text-red-700 dark:text-red-400 font-semibold'
+                                      : branch.matched
+                                        ? 'text-emerald-700 dark:text-emerald-400 font-semibold'
+                                        : 'text-slate-400 dark:text-slate-500'
                                   }
                                 >
-                                  {branch.matched ? 'MATCHED' : 'FALSE'}
+                                  {branch.error ? 'ERROR' : branch.matched ? 'MATCHED' : 'FALSE'}
                                 </span>
                                 <span aria-hidden="true" className="text-slate-400">
                                   →
@@ -609,6 +767,12 @@ export default function SimulationDebugDock({
                                 </span>
                               </div>
                             </div>
+
+                            {branch.error && (
+                              <div className="mt-1.5 pl-5 text-[11px] font-mono text-red-700 dark:text-red-300 break-words">
+                                {branch.error}
+                              </div>
+                            )}
 
                             {/* Atomic sub-clauses with resolved runtime operand values */}
                             {branch.clauses.length > 0 && (
@@ -661,17 +825,32 @@ export default function SimulationDebugDock({
                         {activeStep.statusRuleEvaluations.map((rule, idx) => (
                           <div
                             key={idx}
-                            className={`px-2.5 py-1.5 flex items-center justify-between gap-2 ${
-                              rule.matched
-                                ? 'bg-blue-50/70 dark:bg-blue-950/30 text-slate-900 dark:text-slate-100 font-semibold'
-                                : 'text-slate-500 dark:text-slate-400'
+                            className={`px-2.5 py-1.5 space-y-1 ${
+                              rule.error
+                                ? 'bg-red-50/70 dark:bg-red-950/30 text-red-800 dark:text-red-200'
+                                : rule.matched
+                                  ? 'bg-blue-50/70 dark:bg-blue-950/30 text-slate-900 dark:text-slate-100 font-semibold'
+                                  : 'text-slate-500 dark:text-slate-400'
                             }`}
                           >
-                            <span className="truncate">{rule.expression}</span>
-                            <span className="shrink-0">
-                              → {rule.targetStatus}{' '}
-                              {rule.matched ? (isZh ? '(命中)' : '(HIT)') : ''}
-                            </span>
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="truncate">{rule.expression}</span>
+                              <span className="shrink-0">
+                                → {rule.targetStatus}{' '}
+                                {rule.error
+                                  ? '(ERROR)'
+                                  : rule.matched
+                                    ? isZh
+                                      ? '(命中)'
+                                      : '(HIT)'
+                                    : ''}
+                              </span>
+                            </div>
+                            {rule.error && (
+                              <div className="text-[11px] text-red-700 dark:text-red-300 break-words">
+                                {rule.error}
+                              </div>
+                            )}
                           </div>
                         ))}
                       </div>

@@ -228,12 +228,23 @@ export interface ChoiceBranchEvaluation {
   isDefault?: boolean;
   matched: boolean;
   clauses: ChoiceClauseEvaluation[];
+  error?: string;
 }
 
 export interface StatusRuleEvaluation {
   expression: string;
   targetStatus: 'SU' | 'FA' | 'UN';
   matched: boolean;
+  error?: string;
+}
+
+export interface SpelEvaluationError {
+  scope: 'Input' | 'Output' | 'Status' | 'Choice';
+  path: string;
+  expression: string;
+  normalizedExpression?: string;
+  message: string;
+  position?: number;
 }
 
 export interface ContextDiffEntry {
@@ -288,6 +299,7 @@ export interface SimulationStep {
   matchedStatusRule?: { expression: string; status: 'SU' | 'FA' | 'UN' };
   statusRuleEvaluations?: StatusRuleEvaluation[];
   choiceEvaluations?: ChoiceBranchEvaluation[];
+  spelErrors?: SpelEvaluationError[];
   compensationStackSnapshot?: CompensationStackEntrySnapshot[];
   hitBreakpoint?: boolean;
   usedOverrideKey?: string;
@@ -318,6 +330,7 @@ export interface SimulationResult {
   visitedEdgeIds: string[];
   visitedByMachine: Record<string, MachineVisitSummary>;
   breakpointsHit: number[];
+  spelErrors?: Array<SpelEvaluationError & { stepNumber: number; machineName: string; nodeName: string }>;
   error?: string;
 }
 

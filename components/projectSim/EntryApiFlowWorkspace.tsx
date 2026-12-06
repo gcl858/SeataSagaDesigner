@@ -1286,6 +1286,57 @@ export default function EntryApiFlowWorkspace({
                       {JSON.stringify(activeExecution.responseBody, null, 2)}
                     </pre>
 
+                    {/* SpringEL Parse / Evaluation Errors Summary */}
+                    {activeSimResult?.spelErrors && activeSimResult.spelErrors.length > 0 && (
+                      <div
+                        data-testid="entry-api-spel-errors"
+                        className="rounded-lg border border-red-300 dark:border-red-800 bg-red-50/80 dark:bg-red-950/40 p-2.5 space-y-1.5"
+                      >
+                        <div className="flex items-center gap-1.5 text-[11px] font-semibold text-red-800 dark:text-red-200">
+                          <AlertTriangle className="w-3.5 h-3.5 text-red-600 dark:text-red-400 shrink-0" />
+                          <span>
+                            {isZh
+                              ? `偵測到 ${activeSimResult.spelErrors.length} 筆 SpringEL 解析／執行錯誤`
+                              : `${activeSimResult.spelErrors.length} SpringEL Parse / Eval Error(s)`}
+                          </span>
+                        </div>
+                        <div className="space-y-1.5 max-h-48 overflow-y-auto">
+                          {activeSimResult.spelErrors.map((err, idx) => (
+                            <button
+                              key={`${err.stepNumber}-${err.path}-${idx}`}
+                              type="button"
+                              onClick={() => {
+                                const stepIdx = activeSimResult.steps.findIndex(
+                                  (s) => s.stepNumber === err.stepNumber
+                                );
+                                if (stepIdx >= 0) {
+                                  setIsPlaying(false);
+                                  selectStepWithFollow(stepIdx);
+                                  setDockOpen(true);
+                                }
+                              }}
+                              className="w-full text-left p-2 rounded bg-white dark:bg-slate-900 border border-red-200 dark:border-red-900/80 hover:border-red-400 transition-colors cursor-pointer space-y-0.5"
+                            >
+                              <div className="flex items-center justify-between gap-2 text-[11px] font-mono">
+                                <span className="font-semibold text-slate-800 dark:text-slate-100 truncate">
+                                  #{err.stepNumber} {err.nodeName} · {err.path}
+                                </span>
+                                <span className="px-1 py-0.2 rounded bg-red-100 dark:bg-red-950 text-red-700 dark:text-red-300 text-[10px] font-bold shrink-0">
+                                  {err.scope}
+                                </span>
+                              </div>
+                              <div className="text-[11px] text-red-700 dark:text-red-300 break-words">
+                                {err.message}
+                              </div>
+                              <div className="text-[10px] font-mono text-slate-500 dark:text-slate-400 truncate">
+                                {err.expression}
+                              </div>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
                     {/* Triggered External Mock Calls Summary */}
                     {activeExecution.externalTraffic.length > 0 && (
                       <div className="space-y-1 pt-1">

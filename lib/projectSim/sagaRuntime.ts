@@ -14,10 +14,11 @@ import type {
   SimulationCallFrame,
   SimulationResult,
   SimulationStep,
+  SpelEvaluationError,
   StatusRuleEvaluation,
 } from '../saga/types';
 import { extractOperationFieldDescriptors } from './openApiValidator';
-import { evalSpel, evalSpelBoolean, matchesSeataException } from './spelEngine';
+import { evalSpel, evalSpelBoolean, formatSpelErrorDetail, matchesSeataException } from './spelEngine';
 import type {
   ProjectServiceRegistry,
   ServiceCallMetadata,
@@ -48,7 +49,14 @@ function safeParseJson<T>(raw: string | undefined): T | undefined {
   }
 }
 
-function resolveTemplateWithSpel(spec: unknown, context: Record<string, unknown>, rootVal: unknown): unknown {
+function resolveTemplateWithSpel(
+  spec: unknown,
+  context: Record<string, unknown>,
+  rootVal: unknown,
+  errors?: SpelEvaluationError[],
+  pathPrefix = 'Input',
+  scope: 'Input' | 'Output' = 'Input'
+): unknown {
   if (typeof spec === 'string') {
     const trimmed = spec.trim();
     if (trimmed === '$.#root' || trimmed === '$.$' || trimmed === '$' || trimmed === '#root') {
@@ -57,35 +65,53 @@ function resolveTemplateWithSpel(spec: unknown, context: Record<string, unknown>
     if (trimmed.startsWith('$.')) {
       try {
         return deepCloneValue(evalSpel(trimmed, rootVal));
-      } catch {
+      } catch (err) {
+        if (errors) {
+          const detail = formatSpelErrorDetail(trimmed, err);
+          errors.push({
+            scope,
+            path: pathPrefix,
+            expression: trimmed,
+            ...detail,
+          });
+        }
         return undefined;
       }
     }
     return spec;
   }
   if (Array.isArray(spec)) {
-    return spec.map((item) => resolveTemplateWithSpel(item, context, rootVal));
+    return spec.map((item, idx) =>
+      resolveTemplateWithSpel(item, context, rootVal, errors, `${pathPrefix}[${idx}]`, scope)
+    );
   }
   if (spec !== null && typeof spec === 'object') {
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(spec as Record<string, unknown>)) {
-      out[k] = resolveTemplateWithSpel(v, context, rootVal);
+      out[k] = resolveTemplateWithSpel(v, context, rootVal, errors, `${pathPrefix}.${k}`, scope);
     }
     return out;
   }
   return spec;
 }
 
-function resolveNodeInput(node: SagaNode, context: Record<string, unknown>): unknown[] {
+function resolveNodeInput(
+  node: SagaNode,
+  context: Record<string, unknown>,
+  errors?: SpelEvaluationError[]
+): unknown[] {
   const rawInput = safeParseJson<unknown[]>(node.inputJson);
   if (!Array.isArray(rawInput)) return [];
-  return rawInput.map((item) => resolveTemplateWithSpel(item, context, context));
+  return rawInput.map((item, idx) =>
+    resolveTemplateWithSpel(item, context, context, errors, `Input[${idx}]`, 'Input')
+  );
 }
 
 function applyOutputMapping(
   node: SagaNode,
   rootResult: unknown,
-  context: Record<string, unknown>
+  context: Record<string, unknown>,
+  errors?: SpelEvaluationError[]
 ): void {
   const mapping = safeParseJson<Record<string, unknown>>(node.outputJson);
   if (!mapping || typeof mapping !== 'object' || Array.isArray(mapping)) return;
@@ -93,9 +119,19 @@ function applyOutputMapping(
     if (expr === '$.#root' || expr === '$.$' || expr === '#root' || expr === '$') {
       context[key] = deepCloneValue(rootResult);
     } else if (typeof expr === 'string' && expr.trim().startsWith('$.')) {
+      const trimmed = expr.trim();
       try {
-        context[key] = deepCloneValue(evalSpel(expr, rootResult ?? {}));
-      } catch {
+        context[key] = deepCloneValue(evalSpel(trimmed, rootResult ?? {}));
+      } catch (err) {
+        if (errors) {
+          const detail = formatSpelErrorDetail(trimmed, err);
+          errors.push({
+            scope: 'Output',
+            path: `Output.${key}`,
+            expression: trimmed,
+            ...detail,
+          });
+        }
         context[key] = undefined;
       }
     } else {
@@ -107,7 +143,8 @@ function applyOutputMapping(
 function evaluateStatusMatrix(
   node: SagaNode,
   rootResult: unknown,
-  error: Error | null
+  error: Error | null,
+  errors?: SpelEvaluationError[]
 ): {
   effectiveStatus: 'SU' | 'FA' | 'UN';
   matchedRule?: { expression: string; status: 'SU' | 'FA' | 'UN' };
@@ -125,6 +162,7 @@ function evaluateStatusMatrix(
 
   for (const rule of node.statusMap) {
     let matched = false;
+    let evalErrMsg: string | undefined;
     if (!matchedRule) {
       const cond = rule.key.trim();
       if (cond.startsWith('$Exception{')) {
@@ -133,8 +171,18 @@ function evaluateStatusMatrix(
         try {
           const normalizedCond = cond.replace(/\$Return\b/g, '#root');
           matched = evalSpelBoolean(normalizedCond, rootResult ?? {});
-        } catch {
+        } catch (err) {
           matched = false;
+          const detail = formatSpelErrorDetail(cond, err);
+          evalErrMsg = detail.message;
+          if (errors) {
+            errors.push({
+              scope: 'Status',
+              path: `Status → ${rule.value}`,
+              expression: cond,
+              ...detail,
+            });
+          }
         }
       }
     }
@@ -142,6 +190,7 @@ function evaluateStatusMatrix(
       expression: rule.key,
       targetStatus: rule.value,
       matched,
+      ...(evalErrMsg ? { error: evalErrMsg } : {}),
     });
     if (matched) {
       matchedRule = { expression: rule.key, status: rule.value };
@@ -178,6 +227,7 @@ interface InternalCompStackEntry {
 interface SharedExecutionTracker {
   visitedByMachine: Record<string, MachineVisitSummary>;
   allCompensatedStates: Array<{ machineName: string; stateName: string; succeeded: boolean }>;
+  allSpelErrors: Array<SpelEvaluationError & { stepNumber: number; machineName: string; nodeName: string }>;
   globalStepCounter: number;
   compEntryCounter: number;
 }
@@ -250,6 +300,7 @@ export class ProjectSagaRuntime {
     const tracker: SharedExecutionTracker = {
       visitedByMachine: {},
       allCompensatedStates: [],
+      allSpelErrors: [],
       globalStepCounter: 0,
       compEntryCounter: 0,
     };
@@ -364,11 +415,16 @@ export class ProjectSagaRuntime {
     const visitedByMachine: Record<string, MachineVisitSummary> = {};
     let allCompSucceeded = true;
 
+    const allRecoverSpelErrors: Array<
+      SpelEvaluationError & { stepNumber: number; machineName: string; nodeName: string }
+    > = [];
+
     for (let i = compStepsToRun.length - 1; i >= 0; i -= 1) {
       const { graph: g, sourceNode, compNode } = compStepsToRun[i];
       const summary = ensureVisitSummary(visitedByMachine, g.meta.name);
       const before = deepCloneValue(ctx);
-      const resolvedInput = resolveNodeInput(compNode, ctx);
+      const stepSpelErrors: SpelEvaluationError[] = [];
+      const resolvedInput = resolveNodeInput(compNode, ctx, stepSpelErrors);
       const t0 = performance.now();
       let callMeta: ServiceCallMetadata | undefined;
       let rawResult: unknown;
@@ -388,8 +444,8 @@ export class ProjectSagaRuntime {
         errObj = err instanceof Error ? err : new Error(String(err));
       }
 
-      const statusEval = evaluateStatusMatrix(compNode, rawResult, errObj);
-      if (!errObj) applyOutputMapping(compNode, rawResult, ctx);
+      const statusEval = evaluateStatusMatrix(compNode, rawResult, errObj, stepSpelErrors);
+      if (!errObj) applyOutputMapping(compNode, rawResult, ctx, stepSpelErrors);
       const succeeded = !errObj && statusEval.effectiveStatus === 'SU';
       if (!succeeded) allCompSucceeded = false;
       compensatedStates.push(compNode.name);
@@ -420,6 +476,17 @@ export class ProjectSagaRuntime {
       if (succeeded) pushUnique(summary.compensatedNodeIds, compNode.id);
       else pushUnique(summary.failedNodeIds, compNode.id);
 
+      if (stepSpelErrors.length > 0) {
+        for (const se of stepSpelErrors) {
+          allRecoverSpelErrors.push({
+            ...se,
+            stepNumber,
+            machineName: g.meta.name,
+            nodeName: compNode.name,
+          });
+        }
+      }
+
       steps.push({
         stepNumber,
         nodeId: compNode.id,
@@ -443,6 +510,7 @@ export class ProjectSagaRuntime {
         rawResult,
         matchedStatusRule: statusEval.matchedRule,
         statusRuleEvaluations: statusEval.evaluations,
+        ...(stepSpelErrors.length > 0 ? { spelErrors: stepSpelErrors } : {}),
         trafficLogId: callMeta?.trafficLog?.id,
         externalOpId: callMeta?.externalOpId,
         matchedMockRuleIndex: callMeta?.matchedMockRuleIndex,
@@ -474,6 +542,7 @@ export class ProjectSagaRuntime {
       visitedEdgeIds: [],
       visitedByMachine,
       breakpointsHit: [],
+      ...(allRecoverSpelErrors.length > 0 ? { spelErrors: allRecoverSpelErrors } : {}),
     };
     inst.simulationResult = simResult;
     return { instance: inst, simulationResult: simResult };
@@ -609,14 +678,35 @@ export class ProjectSagaRuntime {
     ) => {
       tracker.globalStepCounter += 1;
       const stepNumber = tracker.globalStepCounter;
+      const spelErrCount = stepData.spelErrors?.length ?? 0;
+      const detail =
+        spelErrCount > 0
+          ? `${stepData.detail} · ⚠️ ${spelErrCount} 個 SpEL 解析錯誤`
+          : stepData.detail;
+      const detailEn =
+        spelErrCount > 0
+          ? `${stepData.detailEn} · ${spelErrCount} SpEL error(s)`
+          : stepData.detailEn;
       const fullStep: SimulationStep = {
         ...stepData,
+        detail,
+        detailEn,
         stepNumber,
         machineName,
         callStack: callStack.map((f) => ({ ...f })),
         compensationStackSnapshot: snapshotCompStack([...inheritedCompStack, ...compensationStack]),
       };
       steps.push(fullStep);
+      if (stepData.spelErrors && stepData.spelErrors.length > 0) {
+        for (const se of stepData.spelErrors) {
+          tracker.allSpelErrors.push({
+            ...se,
+            stepNumber,
+            machineName,
+            nodeName: stepData.nodeName,
+          });
+        }
+      }
       pushUnique(visitSummary.nodeIds, stepData.targetNodeId);
       if (stepData.targetEdgeId) pushUnique(visitSummary.edgeIds, stepData.targetEdgeId);
       if (stepData.status === 'COMPENSATED') pushUnique(visitSummary.compensatedNodeIds, stepData.targetNodeId);
@@ -655,6 +745,7 @@ export class ProjectSagaRuntime {
         visitedEdgeIds,
         visitedByMachine: tracker.visitedByMachine,
         breakpointsHit: [],
+        ...(tracker.allSpelErrors.length > 0 ? { spelErrors: tracker.allSpelErrors } : {}),
         error: errorObj?.message,
       };
       instance.simulationResult = simulationResult;
@@ -829,7 +920,8 @@ export class ProjectSagaRuntime {
           pushUnique(visitSummary.edgeIds, entry.edgeId);
 
           const compBefore = deepCloneValue(context);
-          const compResolvedInput = resolveNodeInput(compNode, context);
+          const compSpelErrors: SpelEvaluationError[] = [];
+          const compResolvedInput = resolveNodeInput(compNode, context, compSpelErrors);
           const t0 = performance.now();
           let callMeta: ServiceCallMetadata | undefined;
           let compResult: unknown;
@@ -850,8 +942,8 @@ export class ProjectSagaRuntime {
           }
 
           const durationMs = Math.max(1, Math.round(performance.now() - t0));
-          const statusEval = evaluateStatusMatrix(compNode, compResult, compErr);
-          if (!compErr) applyOutputMapping(compNode, compResult, context);
+          const statusEval = evaluateStatusMatrix(compNode, compResult, compErr, compSpelErrors);
+          if (!compErr) applyOutputMapping(compNode, compResult, context, compSpelErrors);
 
           const compSucceeded = !compErr && statusEval.effectiveStatus === 'SU';
           entry.state = compSucceeded ? 'compensated' : 'failed';
@@ -906,6 +998,7 @@ export class ProjectSagaRuntime {
               rawResult: { error: compErr.message },
               matchedStatusRule: statusEval.matchedRule,
               statusRuleEvaluations: statusEval.evaluations,
+              ...(compSpelErrors.length > 0 ? { spelErrors: compSpelErrors } : {}),
               contextBefore: compBefore,
               contextSnapshot: compAfter,
               contextDiff: compDiff,
@@ -944,6 +1037,7 @@ export class ProjectSagaRuntime {
             rawResult: deepCloneValue(compResult),
             matchedStatusRule: statusEval.matchedRule,
             statusRuleEvaluations: statusEval.evaluations,
+            ...(compSpelErrors.length > 0 ? { spelErrors: compSpelErrors } : {}),
             contextBefore: compBefore,
             contextSnapshot: compAfter,
             contextDiff: compDiff,
@@ -975,15 +1069,25 @@ export class ProjectSagaRuntime {
         const choiceEdges = outgoing.filter((e) => e.type === 'Choice');
         const defaultEdge = outgoing.find((e) => e.type === 'Default');
         const branchEvaluations: ChoiceBranchEvaluation[] = [];
+        const choiceSpelErrors: SpelEvaluationError[] = [];
         let matchedEdge: SagaEdge | undefined;
 
         for (const edge of choiceEdges) {
           const expr = edge.expression || '';
           let matched = false;
+          let evalErrMsg: string | undefined;
           try {
             matched = evalSpelBoolean(expr, context);
-          } catch {
+          } catch (err) {
             matched = false;
+            const detail = formatSpelErrorDetail(expr, err);
+            evalErrMsg = detail.message;
+            choiceSpelErrors.push({
+              scope: 'Choice',
+              path: `Choice → ${edge.target}`,
+              expression: expr,
+              ...detail,
+            });
           }
           // Reuse clause breakdown helper for DebugDock readability
           const clauseInfo = evaluateLegacySpelForClauses(expr, context);
@@ -994,6 +1098,7 @@ export class ProjectSagaRuntime {
             expression: expr,
             matched: isFirstMatch,
             clauses: clauseInfo.clauses,
+            ...(evalErrMsg ? { error: evalErrMsg } : {}),
           });
           if (isFirstMatch) matchedEdge = edge;
         }
@@ -1028,12 +1133,16 @@ export class ProjectSagaRuntime {
             depth,
             subMachineName: depth > 0 ? machineName : undefined,
             choiceEvaluations: branchEvaluations,
+            ...(choiceSpelErrors.length > 0 ? { spelErrors: choiceSpelErrors } : {}),
             contextBefore: snap,
             contextSnapshot: snap,
             contextDiff: [],
           });
           return finalizeInstance('FA', 'FA', lastCompStatus, {
-            message: `Choice "${node.name}" matched no branch.`,
+            message:
+              choiceSpelErrors.length > 0
+                ? `Choice "${node.name}" SpEL evaluation failed: ${choiceSpelErrors[0].message}`
+                : `Choice "${node.name}" matched no branch.`,
           });
         }
 
@@ -1056,6 +1165,7 @@ export class ProjectSagaRuntime {
           depth,
           subMachineName: depth > 0 ? machineName : undefined,
           choiceEvaluations: branchEvaluations,
+          ...(choiceSpelErrors.length > 0 ? { spelErrors: choiceSpelErrors } : {}),
           contextBefore: snap,
           contextSnapshot: snap,
           contextDiff: [],
@@ -1067,7 +1177,8 @@ export class ProjectSagaRuntime {
       // 5. ScriptTask (Groovy)
       if (node.type === 'ScriptTask') {
         const beforeCtx = deepCloneValue(context);
-        const resolvedInput = resolveNodeInput(node, context);
+        const scriptSpelErrors: SpelEvaluationError[] = [];
+        const resolvedInput = resolveNodeInput(node, context, scriptSpelErrors);
         const t0 = performance.now();
         let scriptResult: unknown = true;
         let scriptErr: Error | null = null;
@@ -1107,6 +1218,7 @@ export class ProjectSagaRuntime {
               subMachineName: depth > 0 ? machineName : undefined,
               resolvedInput,
               rawResult: { error: scriptErr.message },
+              ...(scriptSpelErrors.length > 0 ? { spelErrors: scriptSpelErrors } : {}),
               contextBefore: beforeCtx,
               contextSnapshot: deepCloneValue(context),
               contextDiff: [],
@@ -1118,7 +1230,7 @@ export class ProjectSagaRuntime {
           return finalizeInstance('FA', 'FA', lastCompStatus, { message: scriptErr.message });
         }
 
-        applyOutputMapping(node, scriptResult, context);
+        applyOutputMapping(node, scriptResult, context, scriptSpelErrors);
         const afterCtx = deepCloneValue(context);
         const diff = computeContextDiff(beforeCtx, afterCtx);
         const nextEdge = outgoing.find((e) => e.type === 'Transition');
@@ -1155,6 +1267,7 @@ export class ProjectSagaRuntime {
           subMachineName: depth > 0 ? machineName : undefined,
           resolvedInput,
           rawResult: deepCloneValue(scriptResult),
+          ...(scriptSpelErrors.length > 0 ? { spelErrors: scriptSpelErrors } : {}),
           contextBefore: beforeCtx,
           contextSnapshot: afterCtx,
           contextDiff: diff,
@@ -1168,7 +1281,8 @@ export class ProjectSagaRuntime {
       if (node.type === 'SubStateMachine') {
         const subName = (node.stateMachineName ?? '').trim();
         const beforeSub = deepCloneValue(context);
-        const subResolvedInput = resolveNodeInput(node, context);
+        const subInputSpelErrors: SpelEvaluationError[] = [];
+        const subResolvedInput = resolveNodeInput(node, context, subInputSpelErrors);
 
         if (!subName || !this.deps.getMachineGraph(subName) || depth >= maxDepth || activeChain.has(subName)) {
           const err = new Error(`SubStateMachine '${subName}' unavailable or cyclic.`);
@@ -1193,6 +1307,7 @@ export class ProjectSagaRuntime {
           depth,
           subMachineName: depth > 0 ? machineName : undefined,
           resolvedInput: subResolvedInput,
+          ...(subInputSpelErrors.length > 0 ? { spelErrors: subInputSpelErrors } : {}),
           contextBefore: beforeSub,
           contextSnapshot: beforeSub,
           contextDiff: [],
@@ -1249,7 +1364,8 @@ export class ProjectSagaRuntime {
           );
         }
 
-        applyOutputMapping(node, childRun.simulationResult.finalContext, context);
+        const subOutputSpelErrors: SpelEvaluationError[] = [];
+        applyOutputMapping(node, childRun.simulationResult.finalContext, context, subOutputSpelErrors);
         const afterSub = deepCloneValue(context);
         const subDiff = computeContextDiff(beforeSub, afterSub);
 
@@ -1348,6 +1464,7 @@ export class ProjectSagaRuntime {
           depth,
           subMachineName: depth > 0 ? machineName : undefined,
           rawResult: deepCloneValue(childRun.simulationResult.finalContext),
+          ...(subOutputSpelErrors.length > 0 ? { spelErrors: subOutputSpelErrors } : {}),
           contextBefore: beforeSub,
           contextSnapshot: afterSub,
           contextDiff: subDiff,
@@ -1359,7 +1476,8 @@ export class ProjectSagaRuntime {
 
       // 7. ServiceTask
       const beforeCtx = deepCloneValue(context);
-      const resolvedInput = resolveNodeInput(node, context);
+      const stepSpelErrors: SpelEvaluationError[] = [];
+      const resolvedInput = resolveNodeInput(node, context, stepSpelErrors);
       const compEdge = outgoing.find((e) => e.type === 'Compensation');
       const compNode = compEdge ? nodeMap.get(compEdge.target) : undefined;
       const t0 = performance.now();
@@ -1382,9 +1500,9 @@ export class ProjectSagaRuntime {
       }
 
       const durationMs = Math.max(1, Math.round(performance.now() - t0));
-      const statusEval = evaluateStatusMatrix(node, rawResult, svcErr);
+      const statusEval = evaluateStatusMatrix(node, rawResult, svcErr, stepSpelErrors);
       if (!svcErr) {
-        applyOutputMapping(node, rawResult, context);
+        applyOutputMapping(node, rawResult, context, stepSpelErrors);
       }
 
       const afterCtx = deepCloneValue(context);
@@ -1448,6 +1566,7 @@ export class ProjectSagaRuntime {
             rawResult: { error: svcErr.message },
             matchedStatusRule: statusEval.matchedRule,
             statusRuleEvaluations: statusEval.evaluations,
+            ...(stepSpelErrors.length > 0 ? { spelErrors: stepSpelErrors } : {}),
             contextBefore: beforeCtx,
             contextSnapshot: afterCtx,
             contextDiff: diff,
@@ -1475,6 +1594,7 @@ export class ProjectSagaRuntime {
           rawResult: { error: svcErr.message },
           matchedStatusRule: statusEval.matchedRule,
           statusRuleEvaluations: statusEval.evaluations,
+          ...(stepSpelErrors.length > 0 ? { spelErrors: stepSpelErrors } : {}),
           contextBefore: beforeCtx,
           contextSnapshot: afterCtx,
           contextDiff: diff,
@@ -1511,6 +1631,7 @@ export class ProjectSagaRuntime {
         rawResult: deepCloneValue(rawResult),
         matchedStatusRule: statusEval.matchedRule,
         statusRuleEvaluations: statusEval.evaluations,
+        ...(stepSpelErrors.length > 0 ? { spelErrors: stepSpelErrors } : {}),
         contextBefore: beforeCtx,
         contextSnapshot: afterCtx,
         contextDiff: diff,

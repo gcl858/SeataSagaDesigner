@@ -179,6 +179,7 @@ export type ExprIR =
   | { kind: 'elvis'; primary: ExprIR; fallback: ExprIR }
   | { kind: 'ternary'; condition: ExprIR; whenTrue: ExprIR; whenFalse: ExprIR }
   | { kind: 'instanceof'; target: ExprIR; typeName: string }
+  | { kind: 'type-ref'; className: string }
   | { kind: 'method-call'; target: ExprIR; method: string; args: ExprIR[]; nullSafe: boolean }
   | { kind: 'raw-fallback'; sourceExpr: string; reason: string };
 

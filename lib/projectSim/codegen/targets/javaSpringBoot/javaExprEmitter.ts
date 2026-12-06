@@ -144,7 +144,30 @@ export function emitJavaExpr(expr: ExprIR, opts: JavaExprEmitOptions): string {
       return `(${target} instanceof ${javaType})`;
     }
 
+    case 'type-ref':
+      return expr.className;
+
     case 'method-call': {
+      if (expr.target.kind === 'type-ref') {
+        const cls = expr.target.className;
+        const args = expr.args.map((a) => emitJavaExpr(a, opts));
+        if (cls === 'java.lang.String' && expr.method === 'format' && args.length >= 1) {
+          return `String.format(ExprOps.str(${args[0]})${args.length > 1 ? `, ${args.slice(1).join(', ')}` : ''})`;
+        }
+        if (cls === 'java.lang.String' && expr.method === 'valueOf' && args.length === 1) {
+          return `String.valueOf(${args[0]})`;
+        }
+        if (cls === 'java.lang.Integer' && expr.method === 'parseInt' && args.length >= 1) {
+          return `Integer.parseInt(ExprOps.str(${args[0]}))`;
+        }
+        if (cls === 'java.lang.Long' && expr.method === 'parseLong' && args.length >= 1) {
+          return `Long.parseLong(ExprOps.str(${args[0]}))`;
+        }
+        if (cls === 'java.lang.Double' && expr.method === 'parseDouble' && args.length >= 1) {
+          return `Double.parseDouble(ExprOps.str(${args[0]}))`;
+        }
+        return `${cls}.${expr.method}(${args.join(', ')})`;
+      }
       const target = emitJavaExpr(expr.target, opts);
       const args = expr.args.map((a) => emitJavaExpr(a, opts));
       if (expr.method === 'get' && args.length === 1) {
@@ -161,6 +184,12 @@ export function emitJavaExpr(expr: ExprIR, opts: JavaExprEmitOptions): string {
       }
       if (expr.method === 'endsWith' && args.length === 1) {
         return `ExprOps.str(${target}).endsWith(ExprOps.str(${args[0]}))`;
+      }
+      if (expr.method === 'substring' && args.length === 1) {
+        return `ExprOps.str(${target}).substring(ExprOps.toInt(${args[0]}, 0))`;
+      }
+      if (expr.method === 'substring' && args.length === 2) {
+        return `ExprOps.str(${target}).substring(ExprOps.toInt(${args[0]}, 0), ExprOps.toInt(${args[1]}, 0))`;
       }
       if (expr.method === 'toString' && args.length === 0) {
         return `ExprOps.str(${target})`;

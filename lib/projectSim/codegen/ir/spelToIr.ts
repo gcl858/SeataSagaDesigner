@@ -127,6 +127,13 @@ function convertSpelAstNode(node: SpelAstNode): ExprIR {
         nullSafe: node.safe,
       };
     }
+
+    case 'TypeRef': {
+      return {
+        kind: 'type-ref',
+        className: node.className,
+      };
+    }
   }
 }
 

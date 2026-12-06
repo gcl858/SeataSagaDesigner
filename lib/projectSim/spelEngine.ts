@@ -1,3 +1,9 @@
+import {
+  SpelTypeHandle,
+  invokeStaticTypeMethod,
+  readStaticTypeProperty,
+  resolveAllowedSpelType,
+} from '../saga/spelJavaTypes';
 import type { SpelExplainNode, SpelRuleInspection, SpelSentinelVariant } from './types';
 
 export interface SpelEvalVariables {
@@ -79,6 +85,26 @@ export function normalizeSeataSpel(raw: string): string {
         }
       }
       continue;
+    }
+
+    // Handle embedded `$.#root` and `$.[field]` outside string literals
+    if (ch === '$' && expr[i + 1] === '.') {
+      if (expr.startsWith('$.#root', i) && !/[a-zA-Z0-9_$]/.test(expr[i + 7] ?? '')) {
+        out += '#root';
+        i += 7;
+        continue;
+      }
+      if (expr[i + 2] === '[') {
+        const closeIdx = expr.indexOf(']', i + 3);
+        if (closeIdx > i + 3) {
+          const inner = expr.slice(i + 3, closeIdx).trim();
+          if (/^[a-zA-Z0-9_.-]+$/.test(inner)) {
+            out += `#root['${inner}']`;
+            i = closeIdx + 1;
+            continue;
+          }
+        }
+      }
     }
 
     if (ch === '[') {
@@ -251,8 +277,6 @@ function tokenizeSpel(input: string): Token[] {
         tokens.push({ kind: 'BOOL', value: word, pos: i });
       } else if (word === 'null') {
         tokens.push({ kind: 'NULL', value: word, pos: i });
-      } else if (word === 'T' && input[j] === '(') {
-        throw new Error('Type reference T(...) is disabled by SpEL security policy');
       } else if (word === 'new') {
         throw new Error('Constructor expression (new ...) is disabled by SpEL security policy');
       } else if (lower in KEYWORD_OPS) {
@@ -342,7 +366,8 @@ export type SpelAstNode =
   | { type: 'Ternary'; test: SpelAstNode; consequent: SpelAstNode; alternate: SpelAstNode; raw: string }
   | { type: 'Property'; object: SpelAstNode; property: string; safe: boolean; raw: string }
   | { type: 'Index'; object: SpelAstNode; index: SpelAstNode; raw: string }
-  | { type: 'MethodCall'; object: SpelAstNode; method: string; args: SpelAstNode[]; safe: boolean; raw: string };
+  | { type: 'MethodCall'; object: SpelAstNode; method: string; args: SpelAstNode[]; safe: boolean; raw: string }
+  | { type: 'TypeRef'; className: string; raw: string };
 
 type AstNode = SpelAstNode;
 
@@ -601,6 +626,32 @@ class SpelParser {
       return { type: 'Variable', name: tok.value, raw: `#${tok.value}` };
     }
     if (tok.kind === 'IDENT') {
+      // Allowlisted SpEL Type reference: T(java.lang.String), T(java.lang.Integer), etc.
+      if (tok.value === 'T' && this.peek(1).kind === 'LPAREN') {
+        this.consume(); // 'T'
+        this.consume(); // '('
+        const parts: string[] = [];
+        const firstSeg = this.expect('IDENT', 'qualified class name');
+        parts.push(firstSeg.value);
+        while (this.peek().kind === 'DOT') {
+          this.consume();
+          const seg = this.expect('IDENT', 'class name segment');
+          parts.push(seg.value);
+        }
+        this.expect('RPAREN', "')'");
+        const rawClassName = parts.join('.');
+        const canonical = resolveAllowedSpelType(rawClassName);
+        if (!canonical) {
+          throw new Error(
+            `Type reference T(${rawClassName}) is disabled by SpEL security policy at position ${tok.pos} (allowed pure utility types: String, Integer, Long, Short, Byte, Double, Float, Boolean, Math, BigDecimal, Objects, UUID, LocalDate, LocalDateTime, StringUtils)`
+          );
+        }
+        return {
+          type: 'TypeRef',
+          className: canonical,
+          raw: `T(${rawClassName})`,
+        };
+      }
       this.consume();
       return { type: 'Identifier', name: tok.value, raw: tok.value };
     }
@@ -760,7 +811,10 @@ function invokeSafeMethod(target: unknown, method: string, args: unknown[]): unk
         return target.length;
       case 'isEmpty':
         return target.length === 0;
+      case 'isBlank':
+        return target.trim().length === 0;
       case 'trim':
+      case 'strip':
         return target.trim();
       case 'toUpperCase':
         return target.toUpperCase();
@@ -782,12 +836,48 @@ function invokeSafeMethod(target: unknown, method: string, args: unknown[]): unk
         return args.length >= 2
           ? target.substring(Number(args[0]), Number(args[1]))
           : target.substring(Number(args[0]));
+      case 'charAt':
+        return target.charAt(Number(args[0]));
+      case 'indexOf':
+        return args.length >= 2
+          ? target.indexOf(String(args[0] ?? ''), Number(args[1]))
+          : target.indexOf(String(args[0] ?? ''));
+      case 'lastIndexOf':
+        return args.length >= 2
+          ? target.lastIndexOf(String(args[0] ?? ''), Number(args[1]))
+          : target.lastIndexOf(String(args[0] ?? ''));
       case 'replace':
         return target.replaceAll(String(args[0] ?? ''), String(args[1] ?? ''));
+      case 'replaceAll':
+        return target.replace(new RegExp(String(args[0] ?? ''), 'g'), String(args[1] ?? ''));
+      case 'replaceFirst':
+        return target.replace(new RegExp(String(args[0] ?? '')), String(args[1] ?? ''));
+      case 'split':
+        return target.split(new RegExp(String(args[0] ?? '')));
+      case 'concat':
+        return target + String(args[0] ?? '');
       case 'toString':
         return target;
       default:
         throw new Error(`Unsupported String method '${method}'`);
+    }
+  }
+
+  // Number methods (Java Integer/Long/Double/BigDecimal interop)
+  if (typeof target === 'number') {
+    switch (method) {
+      case 'intValue':
+      case 'longValue':
+        return Math.trunc(target);
+      case 'doubleValue':
+      case 'floatValue':
+        return target;
+      case 'equals':
+        return spelEquals(target, args[0]);
+      case 'toString':
+        return String(target);
+      default:
+        throw new Error(`Unsupported Number method '${method}'`);
     }
   }
 
@@ -864,6 +954,9 @@ function evaluateNode(
     case 'Identifier':
       return wrap(safeReadProperty(env.root, node.name));
 
+    case 'TypeRef':
+      return wrap(new SpelTypeHandle(node.className));
+
     case 'ListLiteral': {
       const results = node.elements.map((el) => evaluateNode(el, env));
       return wrap(
@@ -906,6 +999,12 @@ function evaluateNode(
 
     case 'Property': {
       const obj = evaluateNode(node.object, env);
+      if (obj.value instanceof SpelTypeHandle) {
+        return wrap(
+          readStaticTypeProperty(obj.value.className, node.property),
+          obj.trace ? [obj.trace] : undefined
+        );
+      }
       if (obj.value === null || obj.value === undefined) {
         if (node.safe) return wrap(null, obj.trace ? [obj.trace] : undefined);
         return wrap(undefined, obj.trace ? [obj.trace] : undefined);
@@ -928,16 +1027,40 @@ function evaluateNode(
 
     case 'MethodCall': {
       const obj = evaluateNode(node.object, env);
+      if (obj.value instanceof SpelTypeHandle) {
+        const evalArgs = node.args.map((a) => evaluateNode(a, env));
+        const val = invokeStaticTypeMethod(
+          obj.value.className,
+          node.method,
+          evalArgs.map((a) => a.value)
+        );
+        const children = [obj.trace, ...evalArgs.map((a) => a.trace)].filter(
+          (t): t is SpelExplainNode => Boolean(t)
+        );
+        return wrap(val, children);
+      }
       if (obj.value === null || obj.value === undefined) {
         if (node.safe) return wrap(null, obj.trace ? [obj.trace] : undefined);
-        throw new Error(`Cannot invoke '${node.method}()' on null/undefined`);
+        throw new Error(
+          `Cannot invoke '${node.method}()' on ${obj.value === null ? 'null' : 'undefined'} — target expression "${node.object.raw}" resolved to ${obj.value === null ? 'null' : 'undefined'}`
+        );
       }
       const evalArgs = node.args.map((a) => evaluateNode(a, env));
-      const val = invokeSafeMethod(
-        obj.value,
-        node.method,
-        evalArgs.map((a) => a.value)
-      );
+      let val: unknown;
+      try {
+        val = invokeSafeMethod(
+          obj.value,
+          node.method,
+          evalArgs.map((a) => a.value)
+        );
+      } catch (err) {
+        const base = err instanceof Error ? err.message : String(err);
+        const valPreview =
+          typeof obj.value === 'string'
+            ? `"${obj.value.length > 32 ? `${obj.value.slice(0, 32)}…` : obj.value}"`
+            : String(obj.value);
+        throw new Error(`${base} at "${node.raw}" (target value: ${valPreview})`);
+      }
       const children = [obj.trace, ...evalArgs.map((a) => a.trace)].filter(
         (t): t is SpelExplainNode => Boolean(t)
       );
@@ -1032,6 +1155,22 @@ function evaluateNode(
       }
     }
   }
+}
+
+export function formatSpelErrorDetail(
+  rawExpression: string,
+  err: unknown
+): { message: string; normalizedExpression?: string; position?: number } {
+  const message = err instanceof Error ? err.message : String(err);
+  const trimmed = rawExpression.trim();
+  const normalized = normalizeSeataSpel(trimmed);
+  const posMatch = /\bat position (\d+)\b/.exec(message);
+  const position = posMatch ? Number(posMatch[1]) : undefined;
+  return {
+    message,
+    ...(normalized && normalized !== trimmed ? { normalizedExpression: normalized } : {}),
+    ...(position !== undefined && Number.isFinite(position) ? { position } : {}),
+  };
 }
 
 export function evalSpel(
