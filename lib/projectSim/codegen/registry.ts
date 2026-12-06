@@ -7,6 +7,7 @@ import type {
   CodegenTargetPlugin,
   FeatureBlueprintIR,
   GeneratedProjectTree,
+  MergeDiffEntry,
   ReadinessReport,
   TargetRuntimeId,
   TargetRuntimeParityInfo,
@@ -60,4 +61,33 @@ export function buildProjectZipBytes(tree: GeneratedProjectTree): Uint8Array {
       content: f.content,
     }))
   );
+}
+
+/**
+ * Builds an incremental patch ZIP containing only files that should be written to an existing
+ * base project (CREATE, POM_PATCH, SAFE_UPDATE, MANIFEST_MERGE, and user-approved conflicts).
+ */
+export function buildMergePatchZipBytes(
+  entries: MergeDiffEntry[],
+  conflictResolutions: Record<string, 'keep' | 'overwrite'>
+): { bytes: Uint8Array; fileCount: number } {
+  const toWrite = entries.filter((entry) => {
+    if (entry.action === 'UNCHANGED' || entry.action === 'PRESERVE_SCAFFOLD') {
+      return false;
+    }
+    if (entry.action === 'USER_MODIFIED_CONFLICT') {
+      return conflictResolutions[entry.path] === 'overwrite';
+    }
+    return true;
+  });
+
+  return {
+    bytes: buildZipArchive(
+      toWrite.map((e) => ({
+        path: e.path,
+        content: e.nextContent,
+      }))
+    ),
+    fileCount: toWrite.length,
+  };
 }

@@ -411,7 +411,11 @@ ${featureModuleLines}
         <dependency>
             <groupId>org.flywaydb</groupId>
             <artifactId>flyway-core</artifactId>
-        </dependency>
+        </dependency>${options.includeObservability ? `
+        <dependency>
+            <groupId>io.micrometer</groupId>
+            <artifactId>micrometer-core</artifactId>
+        </dependency>` : ''}
     </dependencies>
 </project>
 `,
@@ -455,7 +459,19 @@ ${featureDepLines}
         <dependency>
             <groupId>org.springdoc</groupId>
             <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
+        </dependency>${options.includeObservability ? `
+        <dependency>
+            <groupId>io.micrometer</groupId>
+            <artifactId>micrometer-registry-prometheus</artifactId>
         </dependency>
+        <dependency>
+            <groupId>io.micrometer</groupId>
+            <artifactId>micrometer-tracing-bridge-otel</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>io.opentelemetry</groupId>
+            <artifactId>opentelemetry-exporter-otlp</artifactId>
+        </dependency>` : ''}
 ${dbDependencyXml(options.databaseDialect)}
         <dependency>
             <groupId>org.springframework.boot</groupId>
@@ -532,6 +548,127 @@ export function emitDevOpsAndDocsFiles(
 ): GeneratedFile[] {
   const files: GeneratedFile[] = [];
 
+  if (options.includeMavenWrapper) {
+    files.push(
+      {
+        path: '.mvn/wrapper/maven-wrapper.properties',
+        content: `wrapperVersion=3.3.2
+distributionType=only-script
+distributionUrl=https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/3.9.9/apache-maven-3.9.9-bin.zip
+`,
+        category: 'root-build',
+        ownership: 'generated-managed',
+        language: 'text',
+        description: 'Maven Wrapper 3.9.9 pinned distribution properties',
+      },
+      {
+        path: 'mvnw',
+        content: `#!/usr/bin/env sh
+# Lightweight Maven Wrapper (Apache Maven 3.9.9)
+set -eu
+
+MVN_VERSION="3.9.9"
+MVN_DIST_URL="https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/\${MVN_VERSION}/apache-maven-\${MVN_VERSION}-bin.zip"
+MVN_CACHE_DIR="\${HOME}/.m2/wrapper/dists/apache-maven-\${MVN_VERSION}"
+MVN_BIN="\${MVN_CACHE_DIR}/apache-maven-\${MVN_VERSION}/bin/mvn"
+
+if command -v mvn >/dev/null 2>&1; then
+  exec mvn "$@"
+fi
+
+if [ ! -x "\${MVN_BIN}" ]; then
+  echo "Downloading Apache Maven \${MVN_VERSION}..." >&2
+  mkdir -p "\${MVN_CACHE_DIR}"
+  TMP_ZIP="\${MVN_CACHE_DIR}/maven.zip"
+  if command -v curl >/dev/null 2>&1; then
+    curl -fsSL "\${MVN_DIST_URL}" -o "\${TMP_ZIP}"
+  elif command -v wget >/dev/null 2>&1; then
+    wget -qO "\${TMP_ZIP}" "\${MVN_DIST_URL}"
+  else
+    echo "Error: curl or wget is required to bootstrap Maven Wrapper." >&2
+    exit 1
+  fi
+  unzip -qo "\${TMP_ZIP}" -d "\${MVN_CACHE_DIR}"
+  rm -f "\${TMP_ZIP}"
+fi
+
+exec "\${MVN_BIN}" "$@"
+`,
+        category: 'root-build',
+        ownership: 'generated-managed',
+        language: 'shell',
+        description: 'POSIX Maven Wrapper script (./mvnw)',
+      },
+      {
+        path: 'mvnw.cmd',
+        content: `@echo off
+setlocal
+where mvn >nul 2>nul
+if %ERRORLEVEL% EQU 0 (
+  mvn %*
+  exit /b %ERRORLEVEL%
+)
+set MVN_VERSION=3.9.9
+set MVN_DIR=%USERPROFILE%\\.m2\\wrapper\\dists\\apache-maven-%MVN_VERSION%
+set MVN_BIN=%MVN_DIR%\\apache-maven-%MVN_VERSION%\\bin\\mvn.cmd
+if not exist "%MVN_BIN%" (
+  echo Downloading Apache Maven %MVN_VERSION%...
+  mkdir "%MVN_DIR%" 2>nul
+  powershell -NoProfile -Command "Invoke-WebRequest -Uri 'https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/%MVN_VERSION%/apache-maven-%MVN_VERSION%-bin.zip' -OutFile '%MVN_DIR%\\maven.zip'; Expand-Archive -Path '%MVN_DIR%\\maven.zip' -DestinationPath '%MVN_DIR%' -Force; Remove-Item '%MVN_DIR%\\maven.zip'"
+)
+call "%MVN_BIN%" %*
+`,
+        category: 'root-build',
+        ownership: 'generated-managed',
+        language: 'shell',
+        description: 'Windows Maven Wrapper script (mvnw.cmd)',
+      }
+    );
+  }
+
+  if (options.includeCiWorkflow) {
+    files.push({
+      path: '.github/workflows/ci.yml',
+      content: `name: Build & Verify Pure Java Spring Boot Platform
+
+on:
+  push:
+    branches: [ main, develop ]
+  pull_request:
+    branches: [ main, develop ]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Temurin JDK ${options.javaVersion}
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '${options.javaVersion}'
+          cache: maven
+
+      - name: Compile, JUnit 5 E2E & ArchUnit Verification
+        run: ${options.includeMavenWrapper ? 'chmod +x ./mvnw && ./mvnw -B verify' : 'mvn -B verify'}
+
+      - name: Upload Surefire Test Reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: surefire-reports
+          path: '**/target/surefire-reports/**'
+          if-no-files-found: ignore
+`,
+      category: 'devops',
+      ownership: 'user-scaffold',
+      language: 'yaml',
+      description: 'GitHub Actions CI pipeline (compile, JUnit 5, ArchUnit, artifact upload)',
+    });
+  }
+
   if (options.includeDocker) {
     files.push(
       {
@@ -543,14 +680,19 @@ RUN mvn -B -DskipTests clean package
 
 FROM eclipse-temurin:${options.javaVersion}-jre
 WORKDIR /app
+RUN addgroup --system spring && adduser --system --ingroup spring spring
 COPY --from=builder /workspace/app-runtime/target/app-runtime-*.jar app.jar
+RUN chown spring:spring /app/app.jar
+USER spring:spring
 EXPOSE 8080
-ENTRYPOINT ["java", "-jar", "/app/app.jar"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=25s --retries=3 \\
+  CMD wget -qO- http://localhost:8080/actuator/health/readiness || exit 1
+ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75.0", "-jar", "/app/app.jar"]
 `,
         category: 'devops',
         ownership: 'user-scaffold',
         language: 'dockerfile',
-        description: 'Multi-stage Docker image build for app-runtime',
+        description: 'Production multi-stage Dockerfile with non-root user and Actuator readiness healthcheck',
       },
       {
         path: 'docker-compose.yml',
@@ -560,7 +702,12 @@ ENTRYPOINT ["java", "-jar", "/app/app.jar"]
     ports:
       - "8080:8080"
     environment:
-      SPRING_PROFILES_ACTIVE: local${options.includeMockServer ? `
+      SPRING_PROFILES_ACTIVE: local
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8080/actuator/health/readiness || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5${options.includeMockServer ? `
     depends_on:
       - mock-server
 
@@ -576,7 +723,7 @@ ENTRYPOINT ["java", "-jar", "/app/app.jar"]
         category: 'devops',
         ownership: 'user-scaffold',
         language: 'yaml',
-        description: 'Docker Compose stack for local testing',
+        description: 'Docker Compose stack with readiness healthcheck for local testing',
       }
     );
   }
@@ -701,15 +848,15 @@ ${featureRows || '| *(Platform Base Only)* | — | — | 0 | 0 |'}
 
 \`\`\`bash
 # 1. Compile and run all JUnit 5 + ArchUnit tests
-mvn test
+${options.includeMavenWrapper ? './mvnw test' : 'mvn test'}
 
 # 2. Start the application with local H2 profile
-mvn -pl app-runtime spring-boot:run -Dspring-boot.run.profiles=local
+${options.includeMavenWrapper ? './mvnw' : 'mvn'} -pl app-runtime spring-boot:run -Dspring-boot.run.profiles=local
 \`\`\`
 ${options.includeMockServer ? `
 ### Start External Host Mock Server (separate terminal)
 \`\`\`bash
-mvn -pl mock-server-app spring-boot:run
+${options.includeMavenWrapper ? './mvnw' : 'mvn'} -pl mock-server-app spring-boot:run
 \`\`\`
 ` : ''}
 ## Adding a New Feature Later
@@ -720,11 +867,12 @@ mvn -pl mock-server-app spring-boot:run
    \`\`\`bash
    ./scripts/register-feature.sh feature-<new-id>
    \`\`\`
-4. Rebuild and run: \`mvn test\`.
+4. Rebuild and run: \`${options.includeMavenWrapper ? './mvnw test' : 'mvn test'}\`.
 
-## API Quick Verification
+## Production Readiness & Observability
 
-- Swagger UI: \`http://localhost:8080/swagger-ui.html\`
+- Swagger UI (Grouped OpenAPI): \`http://localhost:8080/swagger-ui.html\`
+- Actuator Liveness / Readiness Probes: \`/actuator/health/liveness\` · \`/actuator/health/readiness\`${options.includeObservability ? '\n- Prometheus Metrics: `http://localhost:8080/actuator/prometheus`\n- OpenTelemetry OTLP Export: configure `OTEL_EXPORTER_OTLP_ENDPOINT`' : ''}${options.includeStructuredLogging ? '\n- Structured Logging: `local` profile outputs MDC-tagged console logs (`[correlationId][workflowId][businessKey]`); `prod` profile enables Spring Boot 3.4 ECS JSON console logging.' : ''}
 - Admin Features: \`http://localhost:8080/api/admin/features\`
 - Four-Eyes Cases: \`http://localhost:8080/api/admin/cases\`
 
@@ -735,7 +883,7 @@ ${curlExamples || 'curl -i http://localhost:8080/actuator/health'}
     category: 'docs',
     ownership: 'user-scaffold',
     language: 'markdown',
-    description: 'Complete architecture, quickstart, feature registration, and API verification guide',
+    description: 'Complete architecture, quickstart, observability, feature registration, and API verification guide',
   });
 
   return files;

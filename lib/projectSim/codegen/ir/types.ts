@@ -20,6 +20,8 @@ export type ExportPackageMode =
 
 export type DatabaseDialect = 'h2' | 'sqlite' | 'postgresql' | 'mssql';
 
+export type DtoStyle = 'record' | 'pojo-builder';
+
 export interface CodegenOptions {
   target: TargetRuntimeId;
   packageMode: ExportPackageMode;
@@ -30,10 +32,15 @@ export interface CodegenOptions {
   javaVersion: '21' | '17';
   springBootVersion: string;
   databaseDialect: DatabaseDialect;
+  dtoStyle: DtoStyle;
   includeMockServer: boolean;
   includeScenarioTests: boolean;
   includeDocker: boolean;
   includeArchUnitTests: boolean;
+  includeObservability: boolean;
+  includeStructuredLogging: boolean;
+  includeMavenWrapper: boolean;
+  includeCiWorkflow: boolean;
   validationModeDefault: ValidationMode;
 }
 
@@ -47,10 +54,15 @@ export const DEFAULT_CODEGEN_OPTIONS: CodegenOptions = {
   javaVersion: '21',
   springBootVersion: '3.4.2',
   databaseDialect: 'h2',
+  dtoStyle: 'record',
   includeMockServer: true,
   includeScenarioTests: true,
   includeDocker: true,
   includeArchUnitTests: true,
+  includeObservability: true,
+  includeStructuredLogging: true,
+  includeMavenWrapper: true,
+  includeCiWorkflow: true,
   validationModeDefault: 'STRICT',
 };
 
@@ -509,6 +521,18 @@ export interface GeneratedFile {
   description?: string;
 }
 
+export interface FlowNodeCodeLocation {
+  featureId: string;
+  flowId: string;
+  flowClassName: string;
+  nodeId: string;
+  nodeKind: StructuredStmtIR['kind'];
+  label: string;
+  filePath: string;
+  startLine: number;
+  endLine: number;
+}
+
 export interface GeneratedProjectTree {
   target: TargetRuntimeId;
   packageMode: ExportPackageMode;
@@ -518,6 +542,7 @@ export interface GeneratedProjectTree {
   options: CodegenOptions;
   files: GeneratedFile[];
   manifest: CodegenManifest;
+  nodeLocations?: FlowNodeCodeLocation[];
   stats: {
     totalFiles: number;
     totalLines: number;
@@ -556,7 +581,8 @@ export type MergeActionKind =
   | 'SAFE_UPDATE'
   | 'USER_MODIFIED_CONFLICT'
   | 'PRESERVE_SCAFFOLD'
-  | 'POM_PATCH';
+  | 'POM_PATCH'
+  | 'MANIFEST_MERGE';
 
 export interface MergeDiffEntry {
   path: string;
@@ -577,7 +603,75 @@ export interface MergePlanSummary {
   conflictCount: number;
   preserveScaffoldCount: number;
   pomPatchCount: number;
+  manifestMergeCount: number;
   entries: MergeDiffEntry[];
+}
+
+export interface CoordinateValidationIssue {
+  field: 'groupId' | 'basePackage' | 'artifactId' | 'projectVersion';
+  messageZh: string;
+  messageEn: string;
+}
+
+export interface StaticAuditCheck {
+  id: string;
+  category: 'syntax' | 'architecture' | 'build' | 'production' | 'manifest';
+  severity: 'error' | 'warning' | 'pass';
+  passed: boolean;
+  titleZh: string;
+  titleEn: string;
+  detailZh: string;
+  detailEn: string;
+  filePath?: string;
+  line?: number;
+}
+
+export interface StaticAuditReport {
+  passed: boolean;
+  passCount: number;
+  warningCount: number;
+  errorCount: number;
+  durationMs: number;
+  checks: StaticAuditCheck[];
+}
+
+export interface ParsedMavenModuleStatus {
+  name: string;
+  status: 'SUCCESS' | 'FAILURE' | 'SKIPPED';
+  durationText?: string;
+}
+
+export interface ParsedMavenCompileError {
+  filePath: string;
+  line: number;
+  column?: number;
+  message: string;
+}
+
+export interface ParsedMavenTestSummary {
+  testsRun: number;
+  failures: number;
+  errors: number;
+  skipped: number;
+}
+
+export interface ParsedMavenReport {
+  modules: ParsedMavenModuleStatus[];
+  testSummary: ParsedMavenTestSummary | null;
+  compileErrors: ParsedMavenCompileError[];
+}
+
+export interface CodegenPreset {
+  id: string;
+  nameZh: string;
+  nameEn: string;
+  descriptionZh: string;
+  descriptionEn: string;
+  builtIn: boolean;
+  updatedAt: string;
+  options: Omit<CodegenOptions, 'artifactId' | 'validationModeDefault'> & {
+    artifactId?: string;
+  };
 }
 
 export interface TargetRuntimeParityInfo {

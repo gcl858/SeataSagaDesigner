@@ -113,17 +113,21 @@ export function buildCodegenManifest(
     groupId: options.groupId,
     artifactId: options.artifactId,
     projectVersion: options.projectVersion,
-    features: blueprints.map((b) => ({
-      featureId: b.featureId,
-      moduleArtifactId: b.moduleArtifactId,
-      version: b.version,
-    })),
-    files: files.map((f) => ({
-      path: f.path,
-      ownership: f.ownership,
-      sha256: sha256Hex(f.content),
-      ...(f.featureId ? { featureId: f.featureId } : {}),
-    })),
+    features: blueprints
+      .map((b) => ({
+        featureId: b.featureId,
+        moduleArtifactId: b.moduleArtifactId,
+        version: b.version,
+      }))
+      .sort((a, b) => a.featureId.localeCompare(b.featureId)),
+    files: files
+      .map((f) => ({
+        path: f.path,
+        ownership: f.ownership,
+        sha256: sha256Hex(f.content),
+        ...(f.featureId ? { featureId: f.featureId } : {}),
+      }))
+      .sort((a, b) => a.path.localeCompare(b.path)),
   };
 }
 
@@ -183,6 +187,62 @@ export function mergeMarkedPomXml(
     merged: `${blockBefore}${updatedInside}${blockAfter}`,
     changed,
   };
+}
+
+/**
+ * Incrementally merges an incoming `.codegen-manifest.json` into an existing base project manifest,
+ * preserving all previously registered Feature modules and their file SHA-256 baselines while
+ * adding/updating entries from the newly exported Feature(s).
+ */
+export function mergeCodegenManifestJson(
+  existingJson: string,
+  incomingJson: string
+): { merged: string; changed: boolean } {
+  try {
+    const existing = JSON.parse(existingJson) as CodegenManifest;
+    const incoming = JSON.parse(incomingJson) as CodegenManifest;
+
+    const featureMap = new Map<string, CodegenManifest['features'][number]>();
+    for (const feat of existing.features ?? []) {
+      featureMap.set(feat.featureId, feat);
+    }
+    for (const feat of incoming.features ?? []) {
+      featureMap.set(feat.featureId, feat);
+    }
+
+    const fileMap = new Map<string, CodegenManifest['files'][number]>();
+    for (const f of existing.files ?? []) {
+      fileMap.set(f.path, f);
+    }
+    for (const f of incoming.files ?? []) {
+      if (f.path === '.codegen-manifest.json') continue;
+      fileMap.set(f.path, f);
+    }
+
+    const mergedManifest: CodegenManifest = {
+      schemaVersion: '1.0',
+      target: existing.target || incoming.target,
+      packageMode:
+        existing.packageMode === 'feature-module-only' ? incoming.packageMode : existing.packageMode,
+      basePackage: existing.basePackage || incoming.basePackage,
+      groupId: existing.groupId || incoming.groupId,
+      artifactId: existing.artifactId || incoming.artifactId,
+      projectVersion: existing.projectVersion || incoming.projectVersion,
+      features: Array.from(featureMap.values()).sort((a, b) =>
+        a.featureId.localeCompare(b.featureId)
+      ),
+      files: Array.from(fileMap.values()).sort((a, b) => a.path.localeCompare(b.path)),
+    };
+
+    const mergedText = JSON.stringify(mergedManifest, null, 2) + '\n';
+    const changed = sha256Hex(existingJson) !== sha256Hex(mergedText);
+    return { merged: mergedText, changed };
+  } catch {
+    return {
+      merged: incomingJson,
+      changed: sha256Hex(existingJson) !== sha256Hex(incomingJson),
+    };
+  }
 }
 
 function buildCompactLineDiff(
@@ -296,7 +356,36 @@ export function computeMergePlan(
       continue;
     }
 
-    // 2. Merge-marker managed POM files (`pom.xml`, `app-runtime/pom.xml`)
+    // 2. Merge-marker managed Manifest (`.codegen-manifest.json`) -> preserve prior mounted features
+    if (file.path === '.codegen-manifest.json') {
+      const { merged, changed } = mergeCodegenManifestJson(existing, file.content);
+      if (!changed) {
+        entries.push({
+          path: file.path,
+          action: 'UNCHANGED',
+          ownership: 'merge-marker-managed',
+          existingContent: existing,
+          nextContent: existing,
+          reasonZh: '既有 .codegen-manifest.json 已包含所有 Feature 與檔案雜湊基準，無須更新。',
+          reasonEn: 'Existing .codegen-manifest.json already tracks all features and hashes.',
+          diffLines: [],
+        });
+      } else {
+        entries.push({
+          path: file.path,
+          action: 'MANIFEST_MERGE',
+          ownership: 'merge-marker-managed',
+          existingContent: existing,
+          nextContent: merged,
+          reasonZh: '增量合併 .codegen-manifest.json：保留既有其他 Feature 紀錄，同步更新本次匯出模組與雜湊基準。',
+          reasonEn: 'Incrementally merging .codegen-manifest.json while preserving previously mounted features.',
+          diffLines: buildCompactLineDiff(existing, merged),
+        });
+      }
+      continue;
+    }
+
+    // 2b. Merge-marker managed POM files (`pom.xml`, `app-runtime/pom.xml`)
     if (
       file.ownership === 'merge-marker-managed' &&
       (file.path === 'pom.xml' || file.path === 'app-runtime/pom.xml')
@@ -420,6 +509,7 @@ export function computeMergePlan(
     conflictCount: entries.filter((e) => e.action === 'USER_MODIFIED_CONFLICT').length,
     preserveScaffoldCount: entries.filter((e) => e.action === 'PRESERVE_SCAFFOLD').length,
     pomPatchCount: entries.filter((e) => e.action === 'POM_PATCH').length,
+    manifestMergeCount: entries.filter((e) => e.action === 'MANIFEST_MERGE').length,
     entries,
   };
 }

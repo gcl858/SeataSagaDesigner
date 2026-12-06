@@ -2336,12 +2336,17 @@ public class CorrelationIdFilter extends OncePerRequestFilter {
       `${root}/PlatformCoreAutoConfiguration.java`,
       `package ${bp}.core;
 
+import org.slf4j.MDC;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.domain.EntityScan;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.ComponentScan;
 import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.web.client.RestClient;
+
+import java.time.Duration;
 
 @AutoConfiguration
 @ComponentScan(basePackages = "${bp}.core")
@@ -2350,14 +2355,87 @@ import org.springframework.web.client.RestClient;
 public class PlatformCoreAutoConfiguration {
 
     @Bean
-    public RestClient.Builder platformRestClientBuilder() {
-        return RestClient.builder();
+    public RestClient.Builder platformRestClientBuilder(
+            @Value("\${platform.http.connect-timeout-ms:3000}") int connectTimeoutMs,
+            @Value("\${platform.http.read-timeout-ms:10000}") int readTimeoutMs
+    ) {
+        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
+        factory.setConnectTimeout(Duration.ofMillis(connectTimeoutMs));
+        factory.setReadTimeout(Duration.ofMillis(readTimeoutMs));
+        return RestClient.builder()
+                .requestFactory(factory)
+                .requestInterceptor((request, body, execution) -> {
+                    String corrId = MDC.get("correlationId");
+                    if (corrId != null && !corrId.isBlank() && !request.getHeaders().containsKey("X-Correlation-Id")) {
+                        request.getHeaders().add("X-Correlation-Id", corrId);
+                    }
+                    return execution.execute(request, body);
+                });
     }
 }
 `,
       'platform-core',
-      'Spring Boot AutoConfiguration for platform-core'
+      'Spring Boot AutoConfiguration for platform-core with HTTP timeouts and correlation propagation'
     ),
+    ...(options.includeObservability
+      ? [
+          javaFile(
+            `${root}/service/PlatformMetricsRecorder.java`,
+            `package ${bp}.core.service;
+
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.stereotype.Component;
+
+import java.util.concurrent.TimeUnit;
+
+/**
+ * Micrometer metrics facade for recording workflow execution throughput, latency, and compensation outcomes.
+ * Safely degrades to no-op when MeterRegistry is not registered (e.g. lightweight unit tests).
+ */
+@Component
+public class PlatformMetricsRecorder {
+
+    private final ObjectProvider<MeterRegistry> meterRegistryProvider;
+
+    public PlatformMetricsRecorder(ObjectProvider<MeterRegistry> meterRegistryProvider) {
+        this.meterRegistryProvider = meterRegistryProvider;
+    }
+
+    public void recordWorkflowExecution(String workflowId, String finalStatus, long durationMs) {
+        MeterRegistry registry = meterRegistryProvider.getIfAvailable();
+        if (registry == null) return;
+        Counter.builder("platform.workflow.executions")
+                .tag("workflow", workflowId == null ? "unknown" : workflowId)
+                .tag("status", finalStatus == null ? "UNKNOWN" : finalStatus)
+                .register(registry)
+                .increment();
+        Timer.builder("platform.workflow.duration")
+                .tag("workflow", workflowId == null ? "unknown" : workflowId)
+                .tag("status", finalStatus == null ? "UNKNOWN" : finalStatus)
+                .register(registry)
+                .record(Math.max(0L, durationMs), TimeUnit.MILLISECONDS);
+    }
+
+    public void recordCompensation(String workflowId, String stepName, boolean succeeded) {
+        MeterRegistry registry = meterRegistryProvider.getIfAvailable();
+        if (registry == null) return;
+        Counter.builder("platform.workflow.compensations")
+                .tag("workflow", workflowId == null ? "unknown" : workflowId)
+                .tag("step", stepName == null ? "unknown" : stepName)
+                .tag("outcome", succeeded ? "SU" : "FA")
+                .register(registry)
+                .increment();
+    }
+}
+`,
+            'platform-core',
+            'Micrometer workflow & compensation metrics recorder'
+          ),
+        ]
+      : []),
     {
       path: `${resRoot}/META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports`,
       content: `${bp}.core.PlatformCoreAutoConfiguration\n`,
@@ -2491,6 +2569,94 @@ public class PlatformApplication {
     )
   );
 
+  if (options.includeObservability) {
+    const featureGroups = blueprints
+      .map(
+        (b) => `    @Bean
+    public GroupedOpenApi ${b.packageSegment}OpenApiGroup() {
+        return GroupedOpenApi.builder()
+                .group("feature-${b.featureId}")
+                .packagesToScan("${bp}.features.${b.packageSegment}.web")
+                .build();
+    }`
+      )
+      .join('\n\n');
+
+    files.push(
+      javaFile(
+        `app-runtime/src/main/java/${p}/app/OpenApiConfig.java`,
+        `package ${bp}.app;
+
+import io.swagger.v3.oas.models.OpenAPI;
+import io.swagger.v3.oas.models.info.Info;
+import org.springdoc.core.models.GroupedOpenApi;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+/**
+ * Grouped Springdoc OpenAPI 3 specification configuration.
+ * Separates Platform Admin APIs from individual pluggable Feature module APIs in Swagger UI.
+ */
+@Configuration
+public class OpenApiConfig {
+
+    @Bean
+    public OpenAPI platformOpenAPI() {
+        return new OpenAPI()
+                .info(new Info()
+                        .title("${options.artifactId} API")
+                        .version("${options.projectVersion}")
+                        .description("Pure Java Spring Boot ${options.springBootVersion} multi-module orchestration platform (zero state-machine runtime)."));
+    }
+
+    @Bean
+    public GroupedOpenApi platformAdminOpenApiGroup() {
+        return GroupedOpenApi.builder()
+                .group("platform-admin")
+                .pathsToMatch("/api/admin/**")
+                .build();
+    }
+${featureGroups ? '\n' + featureGroups + '\n' : ''}}
+`,
+        'app-runtime',
+        'Grouped Springdoc OpenAPI 3 & Swagger UI configuration'
+      )
+    );
+  }
+
+  if (options.includeStructuredLogging) {
+    files.push({
+      path: 'app-runtime/src/main/resources/logback-spring.xml',
+      content: `<?xml version="1.0" encoding="UTF-8"?>
+<configuration>
+    <include resource="org/springframework/boot/logging/logback/defaults.xml"/>
+
+    <springProfile name="!prod">
+        <appender name="CONSOLE_HUMAN" class="ch.qos.logback.core.ConsoleAppender">
+            <encoder>
+                <pattern>%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%thread] [corr=%X{correlationId:-none} wf=%X{workflowId:--} bk=%X{businessKey:--}] %logger{36} - %msg%n</pattern>
+            </encoder>
+        </appender>
+        <root level="INFO">
+            <appender-ref ref="CONSOLE_HUMAN"/>
+        </root>
+    </springProfile>
+
+    <springProfile name="prod">
+        <include resource="org/springframework/boot/logging/logback/console-appender.xml"/>
+        <root level="INFO">
+            <appender-ref ref="CONSOLE"/>
+        </root>
+    </springProfile>
+</configuration>
+`,
+      category: 'app-runtime',
+      ownership: 'user-scaffold',
+      language: 'xml',
+      description: 'Profile-aware Logback configuration with MDC correlation/workflow/businessKey fields',
+    });
+  }
+
   const externalHostYamlLines: string[] = [];
   const seenHostKeys = new Set<string>();
   for (const b of blueprints) {
@@ -2541,15 +2707,47 @@ public class PlatformApplication {
     }
   })();
 
+  const actuatorExposure = options.includeObservability
+    ? 'health,info,metrics,prometheus'
+    : 'health,info,metrics';
+
+  const observabilityYaml = options.includeObservability
+    ? `  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: when-authorized
+  health:
+    livenessstate:
+      enabled: true
+    readinessstate:
+      enabled: true
+  tracing:
+    sampling:
+      probability: \${OTEL_TRACING_SAMPLING_PROBABILITY:1.0}
+  otlp:
+    tracing:
+      endpoint: \${OTEL_EXPORTER_OTLP_ENDPOINT:http://localhost:4318/v1/traces}
+  metrics:
+    tags:
+      application: \${spring.application.name}`
+    : `  endpoint:
+    health:
+      probes:
+        enabled: true`;
+
   files.push(
     {
       path: 'app-runtime/src/main/resources/application.yml',
       content: `server:
   port: \${SERVER_PORT:8080}
+  shutdown: graceful
 
 spring:
   application:
     name: ${options.artifactId}
+  lifecycle:
+    timeout-per-shutdown-phase: 20s
   datasource:
     url: ${dbConfig.url}
     driver-class-name: ${dbConfig.driver}
@@ -2566,13 +2764,18 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info,metrics
+        include: ${actuatorExposure}
+${observabilityYaml}
 
 springdoc:
   swagger-ui:
     path: /swagger-ui.html
+    operationsSorter: method
 
 platform:
+  http:
+    connect-timeout-ms: \${PLATFORM_HTTP_CONNECT_TIMEOUT_MS:3000}
+    read-timeout-ms: \${PLATFORM_HTTP_READ_TIMEOUT_MS:10000}
   validation:
     mode: \${PLATFORM_VALIDATION_MODE:${options.validationModeDefault}}
   external:
@@ -2581,7 +2784,7 @@ ${externalHostYamlLines.length > 0 ? externalHostYamlLines.join('\n') : '    def
       category: 'app-runtime',
       ownership: 'user-scaffold',
       language: 'yaml',
-      description: 'Base Spring Boot application.yml configuration',
+      description: 'Base Spring Boot application.yml configuration with Actuator probes & HTTP timeouts',
     },
     {
       path: 'app-runtime/src/main/resources/application-local.yml',
@@ -2622,7 +2825,10 @@ logging:
     console:
       enabled: false
 
-logging:
+logging:${options.includeStructuredLogging ? `
+  structured:
+    format:
+      console: ecs` : ''}
   level:
     root: INFO
     ${bp}: INFO
@@ -2630,7 +2836,7 @@ logging:
       category: 'app-runtime',
       ownership: 'user-scaffold',
       language: 'yaml',
-      description: 'Production Spring profile',
+      description: 'Production Spring profile with Flyway validation and Spring Boot 3.4 structured logging',
     }
   );
 

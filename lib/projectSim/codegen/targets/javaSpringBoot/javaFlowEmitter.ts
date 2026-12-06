@@ -4,6 +4,7 @@ import type {
   CodegenOptions,
   CompensationActionIR,
   FeatureBlueprintIR,
+  FlowNodeCodeLocation,
   GeneratedFile,
   InputArgIR,
   OrchestrationFlowIR,
@@ -284,10 +285,18 @@ export function emitFeatureFlowFiles(
   blueprint: FeatureBlueprintIR,
   options: CodegenOptions
 ): GeneratedFile[] {
+  return emitFeatureFlowFilesWithLocations(blueprint, options).files;
+}
+
+export function emitFeatureFlowFilesWithLocations(
+  blueprint: FeatureBlueprintIR,
+  options: CodegenOptions
+): { files: GeneratedFile[]; nodeLocations: FlowNodeCodeLocation[] } {
   const bp = options.basePackage;
   const featurePkg = `${bp}.features.${blueprint.packageSegment}`;
   const javaBase = `features/${blueprint.moduleArtifactId}/src/main/java/${featurePkg.replace(/\./g, '/')}/flow`;
   const files: GeneratedFile[] = [];
+  const nodeLocations: FlowNodeCodeLocation[] = [];
 
   const extLookup = buildExternalOpLookup(blueprint);
   const customBeanClassByBeanName = new Map<string, string>();
@@ -329,22 +338,31 @@ public class ${hooksClassName} {
 
   for (const flow of blueprint.flows) {
     const isRoot = flow.id === blueprint.rootFlowId || flow.role === 'parent';
-    files.push(
-      emitSingleFlowClass({
-        flow,
-        isRoot,
-        bp,
-        featurePkg,
-        javaBase,
-        hooksClassName,
-        featureId: blueprint.featureId,
-        extLookup,
-        customBeanClassByBeanName,
-      })
-    );
+    const emitted = emitSingleFlowClass({
+      flow,
+      isRoot,
+      bp,
+      featurePkg,
+      javaBase,
+      hooksClassName,
+      featureId: blueprint.featureId,
+      includeStructuredLogging: options.includeStructuredLogging ?? true,
+      extLookup,
+      customBeanClassByBeanName,
+    });
+    files.push(emitted.file);
+    nodeLocations.push(...emitted.nodeLocations);
   }
 
-  return files;
+  return { files, nodeLocations };
+}
+
+interface PendingNodeSpan {
+  nodeId: string;
+  nodeKind: StructuredStmtIR['kind'];
+  label: string;
+  relativeStart: number;
+  relativeEnd: number;
 }
 
 function emitSingleFlowClass(params: {
@@ -355,9 +373,10 @@ function emitSingleFlowClass(params: {
   javaBase: string;
   hooksClassName: string;
   featureId: string;
+  includeStructuredLogging: boolean;
   extLookup: Map<string, ExternalOpLookup>;
   customBeanClassByBeanName: Map<string, string>;
-}): GeneratedFile {
+}): { file: GeneratedFile; nodeLocations: FlowNodeCodeLocation[] } {
   const {
     flow,
     isRoot,
@@ -366,6 +385,7 @@ function emitSingleFlowClass(params: {
     javaBase,
     hooksClassName,
     featureId,
+    includeStructuredLogging,
     extLookup,
     customBeanClassByBeanName,
   } = params;
@@ -386,6 +406,7 @@ function emitSingleFlowClass(params: {
     'java.util.Map',
   ]);
 
+  if (includeStructuredLogging) imports.add('org.slf4j.MDC');
   if (isRoot) imports.add(`${bp}.spi.FeatureOrchestrator`);
   if (deps.usesLockService) imports.add(`${bp}.spi.WorkflowBusinessLockService`);
   if (deps.usesOpsAlertService) imports.add(`${bp}.spi.OpsAlertService`);
@@ -429,10 +450,42 @@ function emitSingleFlowClass(params: {
 
   let stepCounter = 0;
 
-  const emitStatements = (stmts: StructuredStmtIR[], indent: string): string[] => {
+  const describeStmtLabel = (s: StructuredStmtIR): string => {
+    switch (s.kind) {
+      case 'service-call':
+        return s.comment || `${s.serviceName}.${s.serviceMethod}`;
+      case 'branch':
+        return s.comment || `Choice (${s.cases.length} branch${s.cases.length === 1 ? '' : 'es'})`;
+      case 'script':
+        return s.comment || 'ScriptTask (Pure Java)';
+      case 'sub-flow-call':
+        return s.comment || `SubFlow → ${s.targetFlowId}`;
+      case 'compensate-all':
+        return s.comment || 'LIFO Compensation Trigger';
+      case 'context-inject':
+        return s.comment || `Context Inject (${s.assignments.length})`;
+      case 'succeed':
+        return s.comment || 'Succeed';
+      case 'fail':
+        return s.comment || `Fail (${s.errorCode})`;
+      case 'bounded-loop':
+        return `Bounded Loop (max ${s.maxIterations})`;
+      case 'helper-call':
+        return `Helper → ${s.helperName}`;
+    }
+  };
+
+  const emitStatements = (
+    stmts: StructuredStmtIR[],
+    indent: string,
+    spansOut?: PendingNodeSpan[],
+    baseOffset = 0
+  ): string[] => {
     const lines: string[] = [];
 
     for (const s of stmts) {
+      const startRel = baseOffset + lines.length;
+      const prevLen = lines.length;
       switch (s.kind) {
         case 'context-inject': {
           if (s.comment) lines.push(`${indent}// ${s.nodeId}: ${s.comment}`);
@@ -486,18 +539,18 @@ function emitSingleFlowClass(params: {
         case 'branch': {
           if (s.comment) lines.push(`${indent}// Choice ${s.nodeId}: ${s.comment}`);
           if (s.cases.length === 0) {
-            lines.push(...emitStatements(s.defaultBody, indent));
+            lines.push(...emitStatements(s.defaultBody, indent, spansOut, baseOffset + lines.length));
             break;
           }
           s.cases.forEach((c, idx) => {
             const cond = emitJavaCondition(c.condition, { rootVar: 'ctx.asMap()' });
             const kw = idx === 0 ? 'if' : '} else if';
             lines.push(`${indent}${kw} (${cond}) {`);
-            lines.push(...emitStatements(c.body, indent + '    '));
+            lines.push(...emitStatements(c.body, indent + '    ', spansOut, baseOffset + lines.length));
           });
           if (s.defaultBody.length > 0) {
             lines.push(`${indent}} else {`);
-            lines.push(...emitStatements(s.defaultBody, indent + '    '));
+            lines.push(...emitStatements(s.defaultBody, indent + '    ', spansOut, baseOffset + lines.length));
           }
           lines.push(`${indent}}`);
           break;
@@ -533,7 +586,7 @@ function emitSingleFlowClass(params: {
           if (hasCatch) {
             lines.push(`${indent}} catch (Exception _ex) {`);
             lines.push(`${indent}    log.warn("Sub-flow {} raised exception: {}", "${escapeJavaString(s.targetFlowId)}", _ex.getMessage());`);
-            lines.push(...emitStatements(s.catchHandlers[0].body, indent + '    '));
+            lines.push(...emitStatements(s.catchHandlers[0].body, indent + '    ', spansOut, baseOffset + lines.length));
             lines.push(`${indent}}`);
           }
           break;
@@ -631,22 +684,40 @@ function emitSingleFlowClass(params: {
             lines.push(
               `${indent}    auditLogService.recordStep(ctx.getExecutionId(), ctx.getWorkflowId(), ctx.getBusinessKey(), ctx.getCorrelationId(), "${escapeJavaString(s.nodeId)}", "forward", null, "FAILED", null, null, _ex.getMessage(), 0L);`
             );
-            lines.push(...emitStatements(s.catchHandlers[0].body, indent + '    '));
+            lines.push(...emitStatements(s.catchHandlers[0].body, indent + '    ', spansOut, baseOffset + lines.length));
             lines.push(`${indent}}`);
           }
           break;
         }
+      }
+
+      if (spansOut && s.kind !== 'helper-call' && lines.length > prevLen) {
+        const endRel = baseOffset + lines.length - 1;
+        spansOut.push({
+          nodeId: s.nodeId,
+          nodeKind: s.kind,
+          label: describeStmtLabel(s),
+          relativeStart: startRel,
+          relativeEnd: endRel,
+        });
       }
     }
 
     return lines;
   };
 
-  const mainBodyLines = emitStatements(flow.body, '            ');
-  const helperMethods = flow.helpers.map((h) => {
-    const hBody = emitStatements(h.body, '        ');
-    return `    private void ${h.helperName}(ExecutionContext ctx, CompensationScope scope) {\n${hBody.join('\n')}\n    }`;
+  const mainSpans: PendingNodeSpan[] = [];
+  const mainBodyLines = emitStatements(flow.body, '            ', mainSpans, 0);
+
+  const helperBlocks: Array<{ code: string; spans: PendingNodeSpan[] }> = flow.helpers.map((h) => {
+    const hSpans: PendingNodeSpan[] = [];
+    const hBody = emitStatements(h.body, '        ', hSpans, 1);
+    return {
+      code: `    private void ${h.helperName}(ExecutionContext ctx, CompensationScope scope) {\n${hBody.join('\n')}\n    }`,
+      spans: hSpans,
+    };
   });
+
   const scriptMethods = deps.scriptHelpers.map(({ methodName, stmt }) =>
     emitJavaScriptHelperMethod(methodName, stmt.script)
   );
@@ -662,7 +733,23 @@ function emitSingleFlowClass(params: {
     : '';
   const executeOverride = isRoot ? '    @Override\n' : '';
 
-  const content = `package ${featurePkg}.flow;
+  const mdcSetup = includeStructuredLogging
+    ? `        String prevWorkflowId = MDC.get("workflowId");
+        String prevBusinessKey = MDC.get("businessKey");
+        String prevExecutionId = MDC.get("executionId");
+        MDC.put("workflowId", "${escapeJavaString(flow.id)}");
+        if (ctx.getBusinessKey() != null) MDC.put("businessKey", ctx.getBusinessKey());
+        if (ctx.getExecutionId() != null) MDC.put("executionId", ctx.getExecutionId());
+`
+    : '';
+  const mdcTeardown = includeStructuredLogging
+    ? `            if (prevWorkflowId != null) MDC.put("workflowId", prevWorkflowId); else MDC.remove("workflowId");
+            if (prevBusinessKey != null) MDC.put("businessKey", prevBusinessKey); else MDC.remove("businessKey");
+            if (prevExecutionId != null) MDC.put("executionId", prevExecutionId); else MDC.remove("executionId");
+`
+    : '';
+
+  const headerPart = `package ${featurePkg}.flow;
 
 ${sortedImports}
 
@@ -685,7 +772,7 @@ ${ctorAssigns}
     }
 
 ${workflowIdOverride}${executeOverride}    public Map<String, Object> execute(ExecutionContext ctx) {
-        CompensationScope scope = new DefaultCompensationScope(ctx, auditLogService);
+${mdcSetup}        CompensationScope scope = new DefaultCompensationScope(ctx, auditLogService);
         flowHooks.beforeFlow("${escapeJavaString(flow.id)}", ctx);
         try {
             runFlow(ctx, scope);
@@ -698,7 +785,7 @@ ${workflowIdOverride}${executeOverride}    public Map<String, Object> execute(Ex
             ctx.putIfAbsent("message", ex.getMessage());
         } finally {
             flowHooks.afterFlow("${escapeJavaString(flow.id)}", ctx);
-        }
+${mdcTeardown}        }
         Object assembled = ctx.get("workflowdata");
         if (assembled == null) {
             assembled = ctx.get("finalResponse");
@@ -711,21 +798,75 @@ ${workflowIdOverride}${executeOverride}    public Map<String, Object> execute(Ex
 
     private void runFlow(ExecutionContext ctx, CompensationScope scope) {
         try {
-${mainBodyLines.join('\n')}
+`;
+
+  const filePath = `${javaBase}/${flow.className}.java`;
+  const mainBodyStartLine = headerPart.split('\n').length;
+  const nodeLocations: FlowNodeCodeLocation[] = [];
+  const seenNodeIds = new Set<string>();
+
+  for (const sp of mainSpans) {
+    if (seenNodeIds.has(sp.nodeId)) continue;
+    seenNodeIds.add(sp.nodeId);
+    nodeLocations.push({
+      featureId,
+      flowId: flow.id,
+      flowClassName: flow.className,
+      nodeId: sp.nodeId,
+      nodeKind: sp.nodeKind,
+      label: sp.label,
+      filePath,
+      startLine: mainBodyStartLine + sp.relativeStart,
+      endLine: mainBodyStartLine + sp.relativeEnd,
+    });
+  }
+
+  let runningContent = `${headerPart}${mainBodyLines.join('\n')}
         } catch (Exception ex) {
             throw new IllegalStateException("Flow ${escapeJavaString(flow.id)} execution error", ex);
         }
+    }`;
+
+  if (helperBlocks.length > 0) {
+    for (const hb of helperBlocks) {
+      runningContent += '\n\n';
+      const helperStartLine = runningContent.split('\n').length;
+      for (const sp of hb.spans) {
+        if (seenNodeIds.has(sp.nodeId)) continue;
+        seenNodeIds.add(sp.nodeId);
+        nodeLocations.push({
+          featureId,
+          flowId: flow.id,
+          flowClassName: flow.className,
+          nodeId: sp.nodeId,
+          nodeKind: sp.nodeKind,
+          label: sp.label,
+          filePath,
+          startLine: helperStartLine + sp.relativeStart,
+          endLine: helperStartLine + sp.relativeEnd,
+        });
+      }
+      runningContent += hb.code;
     }
-${helperMethods.length > 0 ? '\n' + helperMethods.join('\n\n') + '\n' : ''}${scriptMethods.length > 0 ? '\n' + scriptMethods.join('\n\n') + '\n' : ''}}
-`;
+    runningContent += '\n';
+  }
+
+  if (scriptMethods.length > 0) {
+    runningContent += '\n' + scriptMethods.join('\n\n') + '\n';
+  }
+
+  const content = `${runningContent}}\n`;
 
   return {
-    path: `${javaBase}/${flow.className}.java`,
-    content,
-    category: 'feature-module',
-    ownership: 'generated-managed',
-    language: 'java',
-    featureId,
-    description: `Pure Java ${isRoot ? 'root orchestrator' : 'sub-flow'} for ${flow.id}`,
+    file: {
+      path: filePath,
+      content,
+      category: 'feature-module',
+      ownership: 'generated-managed',
+      language: 'java',
+      featureId,
+      description: `Pure Java ${isRoot ? 'root orchestrator' : 'sub-flow'} for ${flow.id}`,
+    },
+    nodeLocations,
   };
 }

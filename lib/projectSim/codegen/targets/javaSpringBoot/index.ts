@@ -3,6 +3,7 @@ import type {
   CodegenOptions,
   CodegenTargetPlugin,
   FeatureBlueprintIR,
+  FlowNodeCodeLocation,
   GeneratedFile,
   GeneratedFileCategory,
   GeneratedProjectTree,
@@ -16,7 +17,7 @@ import {
 import { emitFeatureExternalClients } from './javaClientEmitter';
 import { emitFeatureControllerFile } from './javaControllerEmitter';
 import { emitFeatureDtoFiles } from './javaDtoEmitter';
-import { emitFeatureFlowFiles } from './javaFlowEmitter';
+import { emitFeatureFlowFilesWithLocations } from './javaFlowEmitter';
 import { emitFeatureTestFiles } from './javaScenarioTestEmitter';
 import { emitFeatureCustomServices } from './javaServiceAdapter';
 import { emitMockServerFiles } from './mockServerTemplates';
@@ -29,17 +30,21 @@ import {
 function emitSingleFeatureFiles(
   blueprint: FeatureBlueprintIR,
   options: CodegenOptions
-): GeneratedFile[] {
-  return [
-    emitFeatureModulePom(blueprint, options),
-    ...emitFeatureAutoConfigurationFiles(blueprint, options),
-    ...emitFeatureDtoFiles(blueprint, options),
-    ...emitFeatureExternalClients(blueprint, options),
-    emitFeatureControllerFile(blueprint, options),
-    ...emitFeatureFlowFiles(blueprint, options),
-    ...emitFeatureCustomServices(blueprint, options),
-    ...emitFeatureTestFiles(blueprint, options),
-  ];
+): { files: GeneratedFile[]; nodeLocations: FlowNodeCodeLocation[] } {
+  const flowEmitted = emitFeatureFlowFilesWithLocations(blueprint, options);
+  return {
+    files: [
+      emitFeatureModulePom(blueprint, options),
+      ...emitFeatureAutoConfigurationFiles(blueprint, options),
+      ...emitFeatureDtoFiles(blueprint, options),
+      ...emitFeatureExternalClients(blueprint, options),
+      emitFeatureControllerFile(blueprint, options),
+      ...flowEmitted.files,
+      ...emitFeatureCustomServices(blueprint, options),
+      ...emitFeatureTestFiles(blueprint, options),
+    ],
+    nodeLocations: flowEmitted.nodeLocations,
+  };
 }
 
 function computeTreeStats(files: GeneratedFile[]): GeneratedProjectTree['stats'] {
@@ -81,14 +86,37 @@ export const JavaSpringBootTargetPlugin: CodegenTargetPlugin = {
     labelZh: 'Java Spring Boot 3.4（純 Java，無狀態機）',
     labelEn: 'Java Spring Boot 3.4 (Pure Java, Zero State Machine)',
     status: 'ready',
-    stackSummary: 'Java 21 / 17 · Spring Boot 3.4 · Maven Multi-Module · JPA · RestClient · JUnit 5 · ArchUnit',
+    stackSummary:
+      'Java 21 / 17 · Spring Boot 3.4 · Maven Wrapper · JPA · RestClient · OpenAPI · Micrometer/OTel · JUnit 5 · ArchUnit',
     architectureMapping: [
-      { concept: 'Platform Base', implementation: 'platform-spi + platform-core + app-runtime (Maven multi-module)' },
-      { concept: 'Pluggable Feature', implementation: 'features/feature-<id> + Spring Boot AutoConfiguration.imports' },
-      { concept: 'Orchestration', implementation: 'Pure Java @Service orchestrators & structured control flow' },
-      { concept: 'Compensation', implementation: 'DefaultCompensationScope LIFO stack (zero Seata Saga engine)' },
-      { concept: 'External Hosts', implementation: 'Typed RestClient clients + optional SpEL Mock Server' },
-      { concept: 'Testing', implementation: 'JUnit 5 + MockMvc E2E scenarios + ArchUnit boundary checks' },
+      {
+        concept: 'Platform Base',
+        implementation: 'platform-spi + platform-core + app-runtime (Maven multi-module + ./mvnw)',
+      },
+      {
+        concept: 'Pluggable Feature',
+        implementation: 'features/feature-<id> + Spring Boot AutoConfiguration.imports',
+      },
+      {
+        concept: 'Orchestration',
+        implementation: 'Pure Java @Service orchestrators, structured control flow & MDC tracing',
+      },
+      {
+        concept: 'Compensation',
+        implementation: 'DefaultCompensationScope LIFO stack (zero Seata Saga engine)',
+      },
+      {
+        concept: 'External Hosts',
+        implementation: 'Typed RestClient clients (configurable timeouts) + optional SpEL Mock Server',
+      },
+      {
+        concept: 'Observability & CI',
+        implementation: 'Actuator K8s Probes + Prometheus/OTel + Grouped OpenAPI + ECS Logs + GitHub CI',
+      },
+      {
+        concept: 'Testing',
+        implementation: 'JUnit 5 + MockMvc E2E scenarios + ArchUnit boundary checks',
+      },
     ],
   },
 
@@ -96,11 +124,14 @@ export const JavaSpringBootTargetPlugin: CodegenTargetPlugin = {
     const mode = options.packageMode;
     const activeBlueprints = mode === 'platform-base-only' ? [] : blueprints;
     const files: GeneratedFile[] = [];
+    const nodeLocations: FlowNodeCodeLocation[] = [];
 
     if (mode === 'feature-module-only') {
       // Emit only feature module(s) + feature registration snippet README
       for (const b of activeBlueprints) {
-        files.push(...emitSingleFeatureFiles(b, options));
+        const res = emitSingleFeatureFiles(b, options);
+        files.push(...res.files);
+        nodeLocations.push(...res.nodeLocations);
       }
       const primary = activeBlueprints[0];
       if (primary) {
@@ -112,7 +143,7 @@ export const JavaSpringBootTargetPlugin: CodegenTargetPlugin = {
 2. Run \`./scripts/register-feature.sh ${primary.moduleArtifactId}\` (or PowerShell \`./scripts/register-feature.ps1 ${primary.moduleArtifactId}\`).
 3. Verify compilation & tests:
    \`\`\`bash
-   mvn -pl features/${primary.moduleArtifactId} test
+   ./mvnw -pl features/${primary.moduleArtifactId} test
    \`\`\`
 `,
           category: 'docs',
@@ -128,7 +159,9 @@ export const JavaSpringBootTargetPlugin: CodegenTargetPlugin = {
       files.push(...emitPlatformSpiFiles(options));
       files.push(...emitPlatformCoreFiles(options));
       for (const b of activeBlueprints) {
-        files.push(...emitSingleFeatureFiles(b, options));
+        const res = emitSingleFeatureFiles(b, options);
+        files.push(...res.files);
+        nodeLocations.push(...res.nodeLocations);
       }
       files.push(...emitAppRuntimeFiles(activeBlueprints, options));
       files.push(...emitMockServerFiles(activeBlueprints, options));
@@ -143,9 +176,9 @@ export const JavaSpringBootTargetPlugin: CodegenTargetPlugin = {
       path: '.codegen-manifest.json',
       content: JSON.stringify(manifest, null, 2) + '\n',
       category: 'root-build',
-      ownership: 'generated-managed',
+      ownership: 'merge-marker-managed',
       language: 'json',
-      description: 'Deterministic SHA-256 ownership manifest for safe incremental merges',
+      description: 'Deterministic SHA-256 ownership manifest (supports multi-feature incremental merge)',
     });
 
     const rootFolderName =
@@ -166,6 +199,7 @@ export const JavaSpringBootTargetPlugin: CodegenTargetPlugin = {
       options,
       files,
       manifest,
+      nodeLocations,
       stats: computeTreeStats(files),
     };
   },

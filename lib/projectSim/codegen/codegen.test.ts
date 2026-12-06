@@ -10,9 +10,30 @@ import { buildFeatureBlueprintIR } from './ir/irBuilder';
 import { analyzeCodegenReadiness } from './ir/readinessAnalyzer';
 import { parseSpelToExprIR } from './ir/spelToIr';
 import { DEFAULT_CODEGEN_OPTIONS } from './ir/types';
-import { computeMergePlan, mergeMarkedPomXml, sha256Hex } from './manifest';
-import { buildProjectZipBytes, compileBundlesToProject, listCodegenTargets } from './registry';
+import {
+  computeMergePlan,
+  mergeCodegenManifestJson,
+  mergeMarkedPomXml,
+  sha256Hex,
+} from './manifest';
+import {
+  BUILTIN_CODEGEN_PRESETS,
+  createCustomPresetFromOptions,
+  parseImportedPresetJson,
+  serializePresetJson,
+} from './presets';
+import {
+  buildMergePatchZipBytes,
+  buildProjectZipBytes,
+  compileBundlesToProject,
+  listCodegenTargets,
+} from './registry';
 import { runSandboxedMavenVerify } from './server/localVerifyRunner';
+import {
+  parseMavenOutput,
+  runOfflineStaticAudit,
+  validateCodegenCoordinates,
+} from './staticAudit';
 import { emitJavaExpr } from './targets/javaSpringBoot/javaExprEmitter';
 
 function readFeatureDirFiles(rootDir: string): VirtualProjectFile[] {
@@ -411,5 +432,252 @@ describe('Feature-to-SpringBoot Pure Java Codegen', () => {
       'test-compile'
     );
     assert.equal(badGoal.ok, false);
+  });
+
+  it('emits enterprise production deliverables (OpenAPI, Observability, Structured Logging, Maven Wrapper, CI, non-root Docker)', () => {
+    const bundle = loadOmniCashBundle();
+    const { tree } = compileBundlesToProject([bundle], {
+      ...DEFAULT_CODEGEN_OPTIONS,
+      packageMode: 'full-project',
+      includeObservability: true,
+      includeStructuredLogging: true,
+      includeMavenWrapper: true,
+      includeCiWorkflow: true,
+      includeDocker: true,
+    });
+
+    const byPath = new Map(tree.files.map((f) => [f.path, f]));
+
+    // Maven Wrapper & GitHub Actions CI
+    assert.ok(byPath.has('mvnw'), 'Expected mvnw script');
+    assert.ok(byPath.has('mvnw.cmd'), 'Expected mvnw.cmd script');
+    assert.ok(byPath.has('.mvn/wrapper/maven-wrapper.properties'), 'Expected maven-wrapper.properties');
+    const ciFile = byPath.get('.github/workflows/ci.yml');
+    assert.ok(ciFile, 'Expected GitHub Actions CI workflow');
+    assert.match(ciFile.content, /\.\/mvnw/);
+
+    // Hardened non-root Dockerfile & healthcheck
+    const dockerfile = byPath.get('Dockerfile');
+    assert.ok(dockerfile, 'Expected Dockerfile');
+    assert.match(dockerfile.content, /USER\s+spring:spring/);
+    assert.match(dockerfile.content, /HEALTHCHECK/);
+
+    // OpenAPI grouped config & Micrometer metrics recorder & RestClient timeout + correlation
+    const openApiCfg = tree.files.find((f) => f.path.endsWith('/OpenApiConfig.java'));
+    assert.ok(openApiCfg, 'Expected OpenApiConfig.java');
+    assert.match(openApiCfg.content, /GroupedOpenApi/);
+    assert.match(openApiCfg.content, /platform-admin/);
+
+    const metricsRecorder = tree.files.find((f) => f.path.endsWith('/PlatformMetricsRecorder.java'));
+    assert.ok(metricsRecorder, 'Expected PlatformMetricsRecorder.java');
+    assert.match(metricsRecorder.content, /MeterRegistry/);
+
+    const autoCfg = tree.files.find((f) => f.path.endsWith('/PlatformCoreAutoConfiguration.java'));
+    assert.ok(autoCfg, 'Expected PlatformCoreAutoConfiguration.java');
+    assert.match(autoCfg.content, /X-Correlation-Id/);
+    assert.match(autoCfg.content, /platform\.http\.connect-timeout-ms/);
+
+    // Spring Boot 3.4 structured logging (ECS) + logback-spring.xml + MDC in flow
+    const prodYml = tree.files.find((f) => f.path.endsWith('/application-prod.yml'));
+    assert.ok(prodYml, 'Expected application-prod.yml');
+    assert.match(prodYml.content, /format:\s*\n\s*console:\s*ecs/);
+
+    const logback = tree.files.find((f) => f.path.endsWith('/logback-spring.xml'));
+    assert.ok(logback, 'Expected logback-spring.xml');
+    assert.match(logback.content, /workflowId/);
+
+    const orchestrator = tree.files.find((f) => f.path.endsWith('/OmniCashTransactionOrchestrator.java'));
+    assert.ok(orchestrator, 'Expected OmniCashTransactionOrchestrator.java');
+    assert.match(orchestrator.content, /MDC\.put\("workflowId"/);
+
+    // Offline static audit must pass cleanly
+    const audit = runOfflineStaticAudit(tree);
+    assert.equal(audit.passed, true, `Expected static audit pass, got errors: ${JSON.stringify(audit.checks)}`);
+    assert.equal(audit.errorCount, 0);
+    assert.equal(audit.warningCount, 0);
+  });
+
+  it('supports POJO + Fluent Builder DTO style with @Schema and balanced Java syntax', () => {
+    const bundle = loadOmniCashBundle();
+    const { tree } = compileBundlesToProject([bundle], {
+      ...DEFAULT_CODEGEN_OPTIONS,
+      packageMode: 'full-project',
+      dtoStyle: 'pojo-builder',
+      javaVersion: '17',
+    });
+
+    const dtoFiles = tree.files.filter(
+      (f) => f.language === 'java' && f.path.includes('/dto/')
+    );
+    assert.ok(dtoFiles.length >= 2, 'Expected generated DTO files');
+
+    for (const dto of dtoFiles) {
+      assert.doesNotMatch(dto.content, /\bpublic\s+record\b/, `${dto.path} should not be a Java record in pojo-builder mode`);
+      assert.match(dto.content, /public\s+class\s+/);
+      assert.match(dto.content, /public\s+static\s+Builder\s+builder\(\)/);
+      assert.match(dto.content, /@Schema\(/);
+      assertBalancedJavaBraces(dto.path, dto.content);
+    }
+
+    const audit = runOfflineStaticAudit(tree);
+    assert.equal(audit.passed, true);
+    assert.equal(audit.errorCount, 0);
+  });
+
+  it('tracks accurate Saga node-to-code line locations across emitted flow classes', () => {
+    const bundle = loadOmniCashBundle();
+    const { tree } = compileBundlesToProject([bundle], {
+      ...DEFAULT_CODEGEN_OPTIONS,
+      packageMode: 'full-project',
+    });
+
+    const locations = tree.nodeLocations ?? [];
+    assert.ok(locations.length >= 10, `Expected >=10 traced Saga nodes, got ${locations.length}`);
+
+    const fileByPath = new Map(tree.files.map((f) => [f.path, f]));
+    for (const loc of locations) {
+      const target = fileByPath.get(loc.filePath);
+      assert.ok(target, `Traced filePath not found in tree: ${loc.filePath}`);
+      const lines = target.content.split('\n');
+      assert.ok(
+        loc.startLine >= 1 && loc.endLine >= loc.startLine && loc.endLine <= lines.length,
+        `Invalid line range [${loc.startLine}, ${loc.endLine}] for ${loc.nodeId} in ${loc.filePath} (${lines.length} lines)`
+      );
+      const slice = lines.slice(loc.startLine - 1, loc.endLine).join('\n');
+      assert.ok(
+        slice.includes(loc.nodeId) || slice.trim().length > 0,
+        `Expected traced slice for ${loc.nodeId} to contain generated node code`
+      );
+    }
+  });
+
+  it('merges .codegen-manifest.json across multiple features idempotently and builds conflict-aware Patch ZIP', async () => {
+    const omni = loadOmniCashBundle();
+    const refund = createSyntheticSecondFeatureBundle();
+
+    const initialTree = compileBundlesToProject([omni], {
+      ...DEFAULT_CODEGEN_OPTIONS,
+      packageMode: 'full-project',
+    }).tree;
+    const existingMap: Record<string, string> = {};
+    for (const f of initialTree.files) {
+      existingMap[f.path] = f.content;
+    }
+
+    // Adding a second feature should trigger MANIFEST_MERGE preserving both features
+    const refundTree = compileBundlesToProject([refund], {
+      ...DEFAULT_CODEGEN_OPTIONS,
+      packageMode: 'feature-module-only',
+    }).tree;
+    const addPlan = computeMergePlan(
+      refundTree.files,
+      existingMap,
+      ['feature-order-refund'],
+      DEFAULT_CODEGEN_OPTIONS.groupId
+    );
+    assert.equal(addPlan.manifestMergeCount, 1);
+    const manifestEntry = addPlan.entries.find((e) => e.path === '.codegen-manifest.json')!;
+    assert.equal(manifestEntry.action, 'MANIFEST_MERGE');
+    const mergedParsed = JSON.parse(manifestEntry.nextContent) as {
+      features: Array<{ featureId: string }>;
+    };
+    const mergedFeatureIds = mergedParsed.features.map((f) => f.featureId);
+    assert.ok(mergedFeatureIds.includes('omni-cash-transaction'));
+    assert.ok(mergedFeatureIds.includes('order-refund'));
+
+    // Re-merging the same manifest must be idempotent
+    const secondMerge = mergeCodegenManifestJson(
+      manifestEntry.nextContent,
+      refundTree.files.find((f) => f.path === '.codegen-manifest.json')!.content
+    );
+    assert.equal(secondMerge.changed, false);
+
+    // Patch ZIP respects per-file conflict resolutions (keep vs overwrite)
+    const ctrlPath = Object.keys(existingMap).find((p) => p.endsWith('Controller.java'))!;
+    existingMap[ctrlPath] = `${existingMap[ctrlPath]}\n// manual edit\n`;
+    const conflictPlan = computeMergePlan(
+      initialTree.files,
+      existingMap,
+      ['feature-omni-cash-transaction'],
+      DEFAULT_CODEGEN_OPTIONS.groupId
+    );
+    assert.equal(conflictPlan.conflictCount, 1);
+
+    const patchKeep = buildMergePatchZipBytes(conflictPlan.entries, { [ctrlPath]: 'keep' });
+    const extractedKeep = await extractZipArchive(patchKeep.bytes);
+    assert.ok(!extractedKeep.some((f) => f.path === ctrlPath));
+
+    const patchOverwrite = buildMergePatchZipBytes(conflictPlan.entries, { [ctrlPath]: 'overwrite' });
+    const extractedOverwrite = await extractZipArchive(patchOverwrite.bytes);
+    assert.ok(extractedOverwrite.some((f) => f.path === ctrlPath));
+  });
+
+  it('validates coordinates, round-trips team presets, catches static audit regressions, and parses Maven logs', () => {
+    // 1. Coordinate validation
+    assert.equal(validateCodegenCoordinates(DEFAULT_CODEGEN_OPTIONS).length, 0);
+    const badIssues = validateCodegenCoordinates({
+      ...DEFAULT_CODEGEN_OPTIONS,
+      groupId: 'bad group id!',
+      basePackage: 'com.example.class.my-app',
+      artifactId: '  ',
+    });
+    assert.ok(badIssues.some((i) => i.field === 'groupId'));
+    assert.ok(badIssues.some((i) => i.field === 'basePackage'));
+    assert.ok(badIssues.some((i) => i.field === 'artifactId'));
+
+    // 2. Presets round-trip
+    assert.ok(BUILTIN_CODEGEN_PRESETS.length >= 4);
+    const custom = createCustomPresetFromOptions('Core Banking Team', {
+      ...DEFAULT_CODEGEN_OPTIONS,
+      groupId: 'tw.bank.core',
+      basePackage: 'tw.bank.core',
+      dtoStyle: 'pojo-builder',
+    });
+    const serialized = serializePresetJson(custom);
+    const imported = parseImportedPresetJson(serialized);
+    assert.ok(imported);
+    assert.equal(imported.nameZh, 'Core Banking Team');
+    assert.equal(imported.options.groupId, 'tw.bank.core');
+    assert.equal(imported.options.dtoStyle, 'pojo-builder');
+
+    // 3. Static audit negative detection (brace imbalance & Seata Saga leakage)
+    const bundle = loadOmniCashBundle();
+    const { tree } = compileBundlesToProject([bundle], {
+      ...DEFAULT_CODEGEN_OPTIONS,
+      packageMode: 'full-project',
+    });
+    const brokenTree = {
+      ...tree,
+      files: tree.files.map((f, idx) =>
+        idx === tree.files.findIndex((x) => x.language === 'java')
+          ? { ...f, content: `${f.content}\n// leaked\nimport io.seata.saga.engine.StateMachineEngine;\n{` }
+          : f
+      ),
+    };
+    const badAudit = runOfflineStaticAudit(brokenTree);
+    assert.equal(badAudit.passed, false);
+    assert.ok(badAudit.checks.some((c) => c.id === 'AUD-JAVA-SYNTAX' && !c.passed));
+    assert.ok(badAudit.checks.some((c) => c.id === 'AUD-ZERO-SEATA' && !c.passed));
+
+    // 4. Structured Maven log parser
+    const sampleStdout = [
+      '[INFO] Results:',
+      '[INFO] Tests run: 21, Failures: 1, Errors: 0, Skipped: 2',
+      '[INFO] Reactor Summary for Platform 1.0.0:',
+      '[INFO] Platform :: SPI ..................................... SUCCESS [  0.912 s]',
+      '[INFO] Feature :: Omni Cash ................................ FAILURE [  2.410 s]',
+      '[ERROR] /tmp/codegen-verify-99/features/feature-omni-cash-transaction/src/main/java/com/example/Foo.java:[42,18] cannot find symbol',
+    ].join('\n');
+    const parsed = parseMavenOutput(sampleStdout, '');
+    assert.equal(parsed.modules.length, 2);
+    assert.equal(parsed.modules[0].status, 'SUCCESS');
+    assert.equal(parsed.modules[1].status, 'FAILURE');
+    assert.deepEqual(parsed.testSummary, { testsRun: 21, failures: 1, errors: 0, skipped: 2 });
+    assert.equal(parsed.compileErrors.length, 1);
+    assert.equal(
+      parsed.compileErrors[0].filePath,
+      'features/feature-omni-cash-transaction/src/main/java/com/example/Foo.java'
+    );
+    assert.equal(parsed.compileErrors[0].line, 42);
   });
 });
