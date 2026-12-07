@@ -4,7 +4,9 @@ import type { VirtualMockServer } from './mockServer';
 import type { ProjectServiceRegistry } from './platformBeans';
 import type { ProjectSagaRuntime } from './sagaRuntime';
 import type {
+  EntryExecutionOrigin,
   EntryExecutionResponse,
+  EntryExecutionScenarioMeta,
   LoadedFeatureMeta,
   LoadedOpenApiOperation,
   ValidationErrorItem,
@@ -75,7 +77,8 @@ export interface EntryGatewayRequest {
   body?: unknown;
   rawBodyText?: string;
   crashAtNode?: string;
-  origin?: 'entry-api' | 'scenario-runner';
+  origin?: EntryExecutionOrigin;
+  scenarioMeta?: EntryExecutionScenarioMeta;
 }
 
 export interface EntryGatewayDeps {
@@ -135,11 +138,14 @@ export async function executeEntryApiRequest(
     };
     const externalTraffic = mockServer.getLogsByExecutionId(executionId);
 
+    const trafficOrigin: 'entry-api' | 'scenario-runner' =
+      req.origin === 'scenario-runner' ? 'scenario-runner' : 'entry-api';
+
     mockServer.recordTraffic({
       method: op.method,
       path: resolvedPath,
       opId: op.opId,
-      origin: req.origin ?? 'entry-api',
+      origin: trafficOrigin,
       requestHeaders: req.headers,
       requestBody: req.body,
       pathParams,
@@ -157,6 +163,9 @@ export async function executeEntryApiRequest(
     return {
       executionId,
       timestamp,
+      origin: req.origin ?? 'entry-api',
+      ...(req.crashAtNode ? { crashAtNode: req.crashAtNode } : {}),
+      ...(req.scenarioMeta ? { scenarioMeta: req.scenarioMeta } : {}),
       operation: {
         opId: op.opId,
         method: op.method,

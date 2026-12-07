@@ -23,6 +23,10 @@ import { withBasePath } from '@/lib/basePath';
 import { ProjectSimulatorSession } from '@/lib/projectSim/projectSession';
 import { planLiveServerListeners } from '@/lib/projectSim/liveServerPlanner';
 import {
+  loadProjectHistoryFromBrowser,
+  saveProjectHistoryToBrowser,
+} from '@/lib/projectSim/executionHistory';
+import {
   canUseShowDirectoryPicker,
   fetchBuiltinProjectExample,
   isDirectoryPickerSecurityError,
@@ -78,8 +82,23 @@ export default function ProjectSimulatorView({
   const [revision, setRevision] = useState(0);
   const [syncWithDesigner, setSyncWithDesigner] = useState(false);
 
-  const [activeExecution, setActiveExecution] = useState<EntryExecutionResponse | null>(null);
-  const [activeSimResult, setActiveSimResult] = useState<SimulationResult | null>(null);
+  const [selectedExecutionId, setSelectedExecutionId] = useState<string | null>(null);
+  const [manualSimResult, setManualSimResult] = useState<SimulationResult | null>(null);
+  const [hydratedSession, setHydratedSession] = useState<ProjectSimulatorSession | null>(null);
+  const [historyRevision, setHistoryRevision] = useState(0);
+  const [pendingNewHistoryCount, setPendingNewHistoryCount] = useState(0);
+  const [externalStepJump, setExternalStepJump] = useState<{
+    executionId: string;
+    stepIndex: number;
+    nonce: number;
+  } | null>(null);
+  const selectedExecutionIdRef = useRef<string | null>(null);
+  const historyHydrating = Boolean(session && hydratedSession !== session);
+
+  useEffect(() => {
+    selectedExecutionIdRef.current = selectedExecutionId;
+  }, [selectedExecutionId]);
+
   const [focusedMockOp, setFocusedMockOp] = useState<{
     opId: string;
     ruleIndex?: number | null;
@@ -163,6 +182,39 @@ export default function ProjectSimulatorView({
     }
   }, [session, syncWithDesigner, designerRegistry, liveStatus?.running, liveServerSupported]);
 
+  // Hydrate per-project execution history from browser IndexedDB when switching projects
+  useEffect(() => {
+    if (!session) return;
+    let cancelled = false;
+    const storageKey = session.getHistoryStorageKey();
+    void loadProjectHistoryFromBrowser(storageKey)
+      .then((saved) => {
+        if (cancelled) return;
+        if (saved.length > 0) {
+          session.executionHistory.hydrate(saved);
+          setHistoryRevision((r) => r + 1);
+          setSelectedExecutionId((prev) => prev ?? session.executionHistory.list()[0]?.executionId ?? null);
+        }
+        setHydratedSession(session);
+      })
+      .catch(() => {
+        if (!cancelled) setHydratedSession(session);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [session]);
+
+  // Debounced per-project persistence whenever history mutates (guarded until hydration completes)
+  useEffect(() => {
+    if (!session || hydratedSession !== session) return;
+    const storageKey = session.getHistoryStorageKey();
+    const timer = window.setTimeout(() => {
+      void saveProjectHistoryToBrowser(storageKey, session.executionHistory.list());
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [session, hydratedSession, historyRevision]);
+
   // Delta polling when Live HTTP Servers are running so external curl/Postman traffic shows up in UI
   useEffect(() => {
     if (!session || !liveServerSupported || !liveStatus?.running) return;
@@ -183,10 +235,30 @@ export default function ProjectSimulatorView({
           lastLiveSyncSeqRef.current = snap.delta.syncSeq;
           const logsAdded = session.mockServer.mergeExternalTrafficLogs(snap.delta.trafficLogs);
           const stateChanged = session.stateStore.mergeSnapshot(snap.delta.stateSnapshot);
+          const incomingExecs =
+            snap.delta.entryExecutions && snap.delta.entryExecutions.length > 0
+              ? snap.delta.entryExecutions
+              : snap.delta.latestEntryExecution
+                ? [snap.delta.latestEntryExecution]
+                : [];
           if (snap.delta.latestEntryExecution) {
             setLatestExternalExecution(snap.delta.latestEntryExecution);
           }
-          if (logsAdded > 0 || stateChanged) {
+          let historyAdded = 0;
+          if (incomingExecs.length > 0) {
+            historyAdded = session.executionHistory.mergeExternalExecutions(incomingExecs).length;
+            if (historyAdded > 0) {
+              setHistoryRevision((r) => r + 1);
+              if (selectedExecutionIdRef.current === null) {
+                const newestId = session.executionHistory.list()[0]?.executionId ?? null;
+                if (newestId) setSelectedExecutionId(newestId);
+              } else {
+                // Non-intrusive arrival indicator so we never rip canvas focus while debugging an older run
+                setPendingNewHistoryCount((c) => c + historyAdded);
+              }
+            }
+          }
+          if (logsAdded > 0 || stateChanged || historyAdded > 0) {
             setRevision((r) => r + 1);
           }
         }
@@ -250,8 +322,27 @@ export default function ProjectSimulatorView({
 
   const bumpState = () => {
     setRevision((r) => r + 1);
+    setHistoryRevision((r) => r + 1);
     syncMutationsToLiveServer(session);
   };
+
+  const handleSelectHistoryEntry = useCallback(
+    (executionId: string | null, jumpToStepIdx?: number | null) => {
+      setManualSimResult(null);
+      setSelectedExecutionId(executionId);
+      if (executionId && session && executionId === session.executionHistory.list()[0]?.executionId) {
+        setPendingNewHistoryCount(0);
+      }
+      if (executionId && typeof jumpToStepIdx === 'number' && jumpToStepIdx >= 0) {
+        setExternalStepJump((prev) => ({
+          executionId,
+          stepIndex: jumpToStepIdx,
+          nonce: (prev?.nonce ?? 0) + 1,
+        }));
+      }
+    },
+    [session]
+  );
 
   const stopLiveServersSilently = useCallback(async () => {
     if (!liveServerSupported) return;
@@ -354,8 +445,10 @@ export default function ProjectSimulatorView({
       nextSession.setDesignerSync(syncWithDesigner, designerRegistry);
       setSession(nextSession);
       setSessionNonce((n) => n + 1);
-      setActiveExecution(null);
-      setActiveSimResult(null);
+      setSelectedExecutionId(null);
+      setManualSimResult(null);
+      setPendingNewHistoryCount(0);
+      setExternalStepJump(null);
       setFocusedMockOp(null);
       setFocusedValidatorFile(null);
       setFocusedEntryTarget(null);
@@ -478,6 +571,28 @@ export default function ProjectSimulatorView({
     return map;
   }, [liveStatus]);
 
+  const historyEntries = useMemo(() => {
+    if (!session) return [];
+    void historyRevision;
+    void revision;
+    return session.executionHistory.list();
+  }, [session, historyRevision, revision]);
+
+  const selectedHistoryEntry = useMemo(
+    () =>
+      selectedExecutionId
+        ? historyEntries.find((e) => e.executionId === selectedExecutionId) ?? null
+        : null,
+    [historyEntries, selectedExecutionId]
+  );
+
+  // Derive activeExecution and activeSimResult strictly from the selected historical entry
+  // so selecting a Gateway-halted request (without simulationResult) clears any stale canvas trace.
+  const activeExecution: EntryExecutionResponse | null = selectedHistoryEntry?.execution ?? null;
+  const activeSimResult: SimulationResult | null = selectedHistoryEntry
+    ? (selectedHistoryEntry.execution.simulationResult ?? null)
+    : manualSimResult;
+
   if (!session) {
     return (
       <ProjectOnboarding
@@ -513,9 +628,10 @@ export default function ProjectSimulatorView({
       id: 'api-flow',
       label: isZh ? 'API 與流程模擬' : 'API & Flow',
       icon: Globe,
+      badge: historyEntries.length > 0 ? historyEntries.length : undefined,
       badgeHint: isZh
-        ? `${session.bundle.internalOps.length} 個 Entry API 端點 · 綁定 ${session.bundle.rootMachineName ?? '—'}`
-        : `${session.bundle.internalOps.length} Entry API endpoint(s) · bound to ${session.bundle.rootMachineName ?? '—'}`,
+        ? `${historyEntries.length} 筆歷史請求 · ${session.bundle.internalOps.length} 個 Entry API 端點 · 綁定 ${session.bundle.rootMachineName ?? '—'}`
+        : `${historyEntries.length} recorded run(s) · ${session.bundle.internalOps.length} Entry API endpoint(s) · bound to ${session.bundle.rootMachineName ?? '—'}`,
     },
     {
       id: 'mocks',
@@ -846,13 +962,16 @@ export default function ProjectSimulatorView({
             type="button"
             onClick={() => {
               session.resetSessionState();
-              setActiveExecution(null);
-              setActiveSimResult(null);
+              setManualSimResult(null);
               setLatestExternalExecution(null);
               syncMutationsToLiveServer(session, { action: 'reset-state' });
               setRevision((r) => r + 1);
             }}
-            title={isZh ? '重設所有交易實例、鎖、告警與流量日誌' : 'Reset session state, locks, alerts & logs'}
+            title={
+              isZh
+                ? '重設執行期交易實例、鎖、告警與流量日誌（保留已保存的歷史除錯紀錄）'
+                : 'Reset runtime instances, locks, alerts & logs (preserves saved debug history)'
+            }
             data-testid="btn-project-sim-reset"
             className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 rounded-md cursor-pointer whitespace-nowrap"
           >
@@ -893,14 +1012,25 @@ export default function ProjectSimulatorView({
             isActive={activeTab === 'api-flow'}
             activeExecution={activeExecution}
             activeSimResult={activeSimResult}
+            historyEntries={historyEntries}
+            selectedExecutionId={selectedExecutionId}
+            historyHydrating={historyHydrating}
+            pendingNewHistoryCount={pendingNewHistoryCount}
+            externalStepJump={externalStepJump}
             livePortMap={livePortMap}
             focusedOpId={focusedEntryTarget?.opId}
             focusedMachineName={focusedEntryTarget?.machineName}
             focusedTargetNonce={focusedEntryTarget?.nonce}
             onExecutionComplete={(res) => {
-              setActiveExecution(res);
-              if (res.simulationResult) setActiveSimResult(res.simulationResult);
+              const entry = session.executionHistory.record(res);
+              setManualSimResult(null);
+              setSelectedExecutionId(entry.executionId);
+              setPendingNewHistoryCount(0);
+              setHistoryRevision((r) => r + 1);
             }}
+            onSelectHistoryEntry={handleSelectHistoryEntry}
+            onHistoryMutated={() => setHistoryRevision((r) => r + 1)}
+            onDismissPendingNewHistory={() => setPendingNewHistoryCount(0)}
             onInspectExternalOp={(opId, ruleIndex) => {
               setFocusedMockOp({ opId, ruleIndex });
               setActiveTab('mocks');
@@ -928,8 +1058,11 @@ export default function ProjectSimulatorView({
             session={session}
             locale={locale}
             onReplayExecutionOnCanvas={(exec) => {
-              setActiveExecution(exec);
-              if (exec.simulationResult) setActiveSimResult(exec.simulationResult);
+              const entry = session.executionHistory.record(exec);
+              setManualSimResult(null);
+              setSelectedExecutionId(entry.executionId);
+              setPendingNewHistoryCount(0);
+              setHistoryRevision((r) => r + 1);
               setActiveTab('api-flow');
             }}
             onInspectSourceFile={handleInspectSourceFile}
@@ -941,8 +1074,21 @@ export default function ProjectSimulatorView({
           <ProjectAuditPanel
             session={session}
             locale={locale}
-            onReplaySimulationOnCanvas={(sim) => {
-              setActiveSimResult(sim);
+            onReplaySimulationOnCanvas={(sim, meta) => {
+              const matched =
+                (meta?.instanceId
+                  ? session.executionHistory.findByInstanceId(meta.instanceId)
+                  : undefined) ??
+                (meta?.businessKey
+                  ? session.executionHistory.findByBusinessKey(meta.businessKey)
+                  : undefined);
+              if (matched) {
+                setManualSimResult(null);
+                setSelectedExecutionId(matched.executionId);
+              } else {
+                setSelectedExecutionId(null);
+                setManualSimResult(sim);
+              }
               setActiveTab('api-flow');
             }}
             onInspectSourceFile={handleInspectSourceFile}
@@ -997,8 +1143,11 @@ export default function ProjectSimulatorView({
         onStart={handleStartLiveServers}
         onStop={handleStopLiveServers}
         onReplayExecution={(exec) => {
-          setActiveExecution(exec);
-          if (exec.simulationResult) setActiveSimResult(exec.simulationResult);
+          const entry = session.executionHistory.record(exec);
+          setManualSimResult(null);
+          setSelectedExecutionId(entry.executionId);
+          setPendingNewHistoryCount(0);
+          setHistoryRevision((r) => r + 1);
           setActiveTab('api-flow');
         }}
         onInspectSourceFile={(filePath) => {

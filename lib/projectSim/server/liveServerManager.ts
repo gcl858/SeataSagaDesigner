@@ -140,6 +140,7 @@ export class ProjectLiveServerManager {
   private requestCount = 0;
   private syncSeq = 0;
   private latestEntryExecution: EntryExecutionResponse | undefined;
+  private entryExecutionLog: Array<{ seq: number; execution: EntryExecutionResponse }> = [];
   private cleanupRegistered = false;
 
   constructor() {
@@ -166,6 +167,13 @@ export class ProjectLiveServerManager {
       Boolean(this.session) &&
       (sinceSyncSeq === undefined || this.syncSeq > sinceSyncSeq);
 
+    const deltaExecutions =
+      sinceSyncSeq === undefined
+        ? this.entryExecutionLog.map((item) => item.execution)
+        : this.entryExecutionLog
+            .filter((item) => item.seq > sinceSyncSeq)
+            .map((item) => item.execution);
+
     return {
       supported: true,
       running,
@@ -182,6 +190,7 @@ export class ProjectLiveServerManager {
               trafficLogs: this.session.mockServer.getLogs(),
               stateSnapshot: this.session.stateStore.exportSnapshot(),
               latestEntryExecution: this.latestEntryExecution,
+              entryExecutions: deltaExecutions,
             },
           }
         : {}),
@@ -220,6 +229,7 @@ export class ProjectLiveServerManager {
     this.requestCount = 0;
     this.syncSeq = 1;
     this.latestEntryExecution = undefined;
+    this.entryExecutionLog = [];
     this.handles = [];
 
     for (const plan of plans) {
@@ -253,6 +263,7 @@ export class ProjectLiveServerManager {
     if (payload.action === 'reset-state') {
       this.session.resetSessionState();
       this.latestEntryExecution = undefined;
+      this.entryExecutionLog = [];
       this.requestCount = 0;
       this.syncSeq += 1;
     } else if (payload.action === 'recover-forward' && payload.instanceId) {
@@ -279,6 +290,7 @@ export class ProjectLiveServerManager {
     this.projectId = null;
     this.startedAt = null;
     this.latestEntryExecution = undefined;
+    this.entryExecutionLog = [];
     this.requestCount = 0;
     this.syncSeq += 1;
 
@@ -454,10 +466,14 @@ export class ProjectLiveServerManager {
           headers,
           body: parsedBody,
           rawBodyText: method === 'GET' || method === 'HEAD' ? undefined : rawBodyText,
-          origin: 'entry-api',
+          origin: 'live-server',
         });
         this.latestEntryExecution = execRes;
         this.syncSeq += 1;
+        this.entryExecutionLog.push({ seq: this.syncSeq, execution: execRes });
+        if (this.entryExecutionLog.length > 150) {
+          this.entryExecutionLog.splice(0, this.entryExecutionLog.length - 150);
+        }
         sendJson(res, execRes.httpStatus, execRes.responseBody, execRes.responseHeaders);
         return;
       }

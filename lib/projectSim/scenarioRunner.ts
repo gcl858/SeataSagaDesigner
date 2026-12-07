@@ -477,6 +477,11 @@ export async function runProjectScenario(
         headers,
         body: mergedPayload,
         origin: 'scenario-runner',
+        scenarioMeta: {
+          scenarioId: scenario.id,
+          scenarioName: scenario.name,
+          stepId: step.id,
+        },
       });
 
       lastExecution = execRes;

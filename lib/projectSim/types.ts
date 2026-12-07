@@ -378,9 +378,20 @@ export interface ExceptionCaseRecord {
   }>;
 }
 
+export type EntryExecutionOrigin = 'entry-api' | 'scenario-runner' | 'live-server' | 'imported';
+
+export interface EntryExecutionScenarioMeta {
+  scenarioId: string;
+  scenarioName: string;
+  stepId?: string;
+}
+
 export interface EntryExecutionResponse {
   executionId: string;
   timestamp: string;
+  origin?: EntryExecutionOrigin;
+  crashAtNode?: string;
+  scenarioMeta?: EntryExecutionScenarioMeta;
   operation: {
     opId: string;
     method: string;
@@ -406,6 +417,107 @@ export interface EntryExecutionResponse {
   simulationResult?: SimulationResult;
   externalTraffic: TrafficLogEntry[];
   validationErrors?: ValidationErrorItem[];
+}
+
+export interface ExecutionHistoryEntry {
+  executionId: string;
+  seqNo: number;
+  timestamp: string;
+  origin: EntryExecutionOrigin;
+  pinned: boolean;
+  label?: string;
+  note?: string;
+  scenarioMeta?: EntryExecutionScenarioMeta;
+  crashAtNode?: string;
+  /** Derived fast-filter summary fields */
+  finalStatus: string;
+  engineStatus?: string;
+  spelErrorCount: number;
+  stepCount: number;
+  hasError: boolean;
+  hasCompensation: boolean;
+  hasSimulationTrace: boolean;
+  execution: EntryExecutionResponse;
+}
+
+export interface ExecutionHistorySnapshotFile {
+  schemaVersion: 1;
+  exportedAt: string;
+  projectId: string;
+  projectName: string;
+  sourceLabel?: string;
+  entries: ExecutionHistoryEntry[];
+}
+
+export interface StructuredDiffEntry {
+  path: string;
+  kind: 'added' | 'removed' | 'changed' | 'unchanged';
+  before?: unknown;
+  after?: unknown;
+}
+
+export interface StepPathDiffRow {
+  index: number;
+  status: 'same' | 'modified' | 'diverged' | 'only-base' | 'only-target';
+  isFirstDivergence: boolean;
+  baseStep?: {
+    stepIndex: number;
+    stepNumber: number;
+    machineName: string;
+    nodeId: string;
+    nodeName: string;
+    nodeType: string;
+    phase: string;
+    status: string;
+    httpStatus?: number;
+    spelErrorCount: number;
+    durationMs?: number;
+  };
+  targetStep?: {
+    stepIndex: number;
+    stepNumber: number;
+    machineName: string;
+    nodeId: string;
+    nodeName: string;
+    nodeType: string;
+    phase: string;
+    status: string;
+    httpStatus?: number;
+    spelErrorCount: number;
+    durationMs?: number;
+  };
+  differences: string[];
+}
+
+export interface ExternalCallDiffRow {
+  index: number;
+  status: 'same' | 'changed' | 'only-base' | 'only-target';
+  base?: TrafficLogEntry;
+  target?: TrafficLogEntry;
+  differences: string[];
+}
+
+export interface ExecutionDiffReport {
+  base: ExecutionHistoryEntry;
+  target: ExecutionHistoryEntry;
+  metrics: {
+    httpStatusChanged: boolean;
+    finalStatusChanged: boolean;
+    engineStatusChanged: boolean;
+    latencyDeltaMs: number;
+    stepCountDelta: number;
+    spelErrorDelta: number;
+    externalCallDelta: number;
+  };
+  requestPathDiff: StructuredDiffEntry[];
+  requestQueryDiff: StructuredDiffEntry[];
+  requestHeadersDiff: StructuredDiffEntry[];
+  requestBodyDiff: StructuredDiffEntry[];
+  responseBodyDiff: StructuredDiffEntry[];
+  finalContextDiff: StructuredDiffEntry[];
+  stepRows: StepPathDiffRow[];
+  firstDivergenceIndex: number | null;
+  externalCallRows: ExternalCallDiffRow[];
 }
 
 export interface BodyMatcher {
@@ -649,6 +761,7 @@ export interface LiveSessionSyncDelta {
   trafficLogs: TrafficLogEntry[];
   stateSnapshot: ProjectStateStoreSnapshot;
   latestEntryExecution?: EntryExecutionResponse;
+  entryExecutions?: EntryExecutionResponse[];
 }
 
 export interface LiveServerStatusSnapshot {

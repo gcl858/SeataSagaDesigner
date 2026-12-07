@@ -107,21 +107,33 @@ function resolveNodeInput(
   );
 }
 
+function parseNodeInputTemplate(node: SagaNode): unknown | undefined {
+  const raw = safeParseJson<unknown[]>(node.inputJson);
+  return Array.isArray(raw) ? raw : undefined;
+}
+
+function parseNodeOutputTemplate(node: SagaNode): Record<string, unknown> | undefined {
+  const raw = safeParseJson<Record<string, unknown>>(node.outputJson);
+  return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : undefined;
+}
+
 function applyOutputMapping(
   node: SagaNode,
   rootResult: unknown,
   context: Record<string, unknown>,
   errors?: SpelEvaluationError[]
-): void {
-  const mapping = safeParseJson<Record<string, unknown>>(node.outputJson);
-  if (!mapping || typeof mapping !== 'object' || Array.isArray(mapping)) return;
+): Record<string, unknown> | undefined {
+  const mapping = parseNodeOutputTemplate(node);
+  if (!mapping) return undefined;
+  const mapped: Record<string, unknown> = {};
   for (const [key, expr] of Object.entries(mapping)) {
+    let val: unknown;
     if (expr === '$.#root' || expr === '$.$' || expr === '#root' || expr === '$') {
-      context[key] = deepCloneValue(rootResult);
+      val = deepCloneValue(rootResult);
     } else if (typeof expr === 'string' && expr.trim().startsWith('$.')) {
       const trimmed = expr.trim();
       try {
-        context[key] = deepCloneValue(evalSpel(trimmed, rootResult ?? {}));
+        val = deepCloneValue(evalSpel(trimmed, rootResult ?? {}));
       } catch (err) {
         if (errors) {
           const detail = formatSpelErrorDetail(trimmed, err);
@@ -132,12 +144,15 @@ function applyOutputMapping(
             ...detail,
           });
         }
-        context[key] = undefined;
+        val = undefined;
       }
     } else {
-      context[key] = deepCloneValue(expr);
+      val = deepCloneValue(expr);
     }
+    context[key] = val;
+    mapped[key] = deepCloneValue(val);
   }
+  return mapped;
 }
 
 function evaluateStatusMatrix(
@@ -445,7 +460,11 @@ export class ProjectSagaRuntime {
       }
 
       const statusEval = evaluateStatusMatrix(compNode, rawResult, errObj, stepSpelErrors);
-      if (!errObj) applyOutputMapping(compNode, rawResult, ctx, stepSpelErrors);
+      const compMappedOutput = !errObj
+        ? applyOutputMapping(compNode, rawResult, ctx, stepSpelErrors)
+        : undefined;
+      const compInputTemplate = parseNodeInputTemplate(compNode);
+      const compOutputTemplate = parseNodeOutputTemplate(compNode);
       const succeeded = !errObj && statusEval.effectiveStatus === 'SU';
       if (!succeeded) allCompSucceeded = false;
       compensatedStates.push(compNode.name);
@@ -507,7 +526,12 @@ export class ProjectSagaRuntime {
         contextSnapshot: deepCloneValue(ctx),
         contextDiff: computeContextDiff(before, ctx),
         resolvedInput,
-        rawResult,
+        rawResult: errObj ? { error: errObj.message } : deepCloneValue(rawResult),
+        ...(compInputTemplate !== undefined ? { inputTemplate: compInputTemplate } : {}),
+        ...(compOutputTemplate !== undefined ? { outputTemplate: compOutputTemplate } : {}),
+        ...(compMappedOutput !== undefined ? { mappedOutput: compMappedOutput } : {}),
+        ...(compNode.serviceName ? { serviceName: compNode.serviceName } : {}),
+        ...(compNode.serviceMethod ? { serviceMethod: compNode.serviceMethod } : {}),
         matchedStatusRule: statusEval.matchedRule,
         statusRuleEvaluations: statusEval.evaluations,
         ...(stepSpelErrors.length > 0 ? { spelErrors: stepSpelErrors } : {}),
@@ -779,6 +803,12 @@ export class ProjectSagaRuntime {
         targetEdgeId: startEdge.id,
         depth,
         subMachineName: depth > 0 ? machineName : undefined,
+        resolvedInput: deepCloneValue(initialParams),
+        rawResult: {
+          machineName,
+          nextState: startEdge.target,
+          initialContext: deepCloneValue(context),
+        },
         contextBefore: deepCloneValue(context),
         contextSnapshot: deepCloneValue(context),
         contextDiff: [],
@@ -943,7 +973,11 @@ export class ProjectSagaRuntime {
 
           const durationMs = Math.max(1, Math.round(performance.now() - t0));
           const statusEval = evaluateStatusMatrix(compNode, compResult, compErr, compSpelErrors);
-          if (!compErr) applyOutputMapping(compNode, compResult, context, compSpelErrors);
+          const compMappedOutput = !compErr
+            ? applyOutputMapping(compNode, compResult, context, compSpelErrors)
+            : undefined;
+          const compInputTemplate = parseNodeInputTemplate(compNode);
+          const compOutputTemplate = parseNodeOutputTemplate(compNode);
 
           const compSucceeded = !compErr && statusEval.effectiveStatus === 'SU';
           entry.state = compSucceeded ? 'compensated' : 'failed';
@@ -996,6 +1030,10 @@ export class ProjectSagaRuntime {
               subMachineName: depth > 0 ? machineName : undefined,
               resolvedInput: compResolvedInput,
               rawResult: { error: compErr.message },
+              ...(compInputTemplate !== undefined ? { inputTemplate: compInputTemplate } : {}),
+              ...(compOutputTemplate !== undefined ? { outputTemplate: compOutputTemplate } : {}),
+              ...(compNode.serviceName ? { serviceName: compNode.serviceName } : {}),
+              ...(compNode.serviceMethod ? { serviceMethod: compNode.serviceMethod } : {}),
               matchedStatusRule: statusEval.matchedRule,
               statusRuleEvaluations: statusEval.evaluations,
               ...(compSpelErrors.length > 0 ? { spelErrors: compSpelErrors } : {}),
@@ -1035,6 +1073,11 @@ export class ProjectSagaRuntime {
             subMachineName: depth > 0 ? machineName : undefined,
             resolvedInput: compResolvedInput,
             rawResult: deepCloneValue(compResult),
+            ...(compInputTemplate !== undefined ? { inputTemplate: compInputTemplate } : {}),
+            ...(compOutputTemplate !== undefined ? { outputTemplate: compOutputTemplate } : {}),
+            ...(compMappedOutput !== undefined ? { mappedOutput: compMappedOutput } : {}),
+            ...(compNode.serviceName ? { serviceName: compNode.serviceName } : {}),
+            ...(compNode.serviceMethod ? { serviceMethod: compNode.serviceMethod } : {}),
             matchedStatusRule: statusEval.matchedRule,
             statusRuleEvaluations: statusEval.evaluations,
             ...(compSpelErrors.length > 0 ? { spelErrors: compSpelErrors } : {}),
@@ -1230,7 +1273,9 @@ export class ProjectSagaRuntime {
           return finalizeInstance('FA', 'FA', lastCompStatus, { message: scriptErr.message });
         }
 
-        applyOutputMapping(node, scriptResult, context, scriptSpelErrors);
+        const scriptMappedOutput = applyOutputMapping(node, scriptResult, context, scriptSpelErrors);
+        const scriptInputTemplate = parseNodeInputTemplate(node);
+        const scriptOutputTemplate = parseNodeOutputTemplate(node);
         const afterCtx = deepCloneValue(context);
         const diff = computeContextDiff(beforeCtx, afterCtx);
         const nextEdge = outgoing.find((e) => e.type === 'Transition');
@@ -1267,6 +1312,9 @@ export class ProjectSagaRuntime {
           subMachineName: depth > 0 ? machineName : undefined,
           resolvedInput,
           rawResult: deepCloneValue(scriptResult),
+          ...(scriptInputTemplate !== undefined ? { inputTemplate: scriptInputTemplate } : {}),
+          ...(scriptOutputTemplate !== undefined ? { outputTemplate: scriptOutputTemplate } : {}),
+          ...(scriptMappedOutput !== undefined ? { mappedOutput: scriptMappedOutput } : {}),
           ...(scriptSpelErrors.length > 0 ? { spelErrors: scriptSpelErrors } : {}),
           contextBefore: beforeCtx,
           contextSnapshot: afterCtx,
@@ -1295,6 +1343,19 @@ export class ProjectSagaRuntime {
           return finalizeInstance('FA', 'FA', lastCompStatus, { message: err.message });
         }
 
+        const subInputTemplate = parseNodeInputTemplate(node);
+        const subOutputTemplate = parseNodeOutputTemplate(node);
+
+        let childInit: Record<string, unknown> = deepCloneValue(context);
+        if (
+          subResolvedInput.length === 1 &&
+          subResolvedInput[0] &&
+          typeof subResolvedInput[0] === 'object' &&
+          !Array.isArray(subResolvedInput[0])
+        ) {
+          childInit = deepCloneValue(subResolvedInput[0] as Record<string, unknown>);
+        }
+
         recordStep({
           nodeId: node.id,
           targetNodeId: node.id,
@@ -1306,22 +1367,20 @@ export class ProjectSagaRuntime {
           detailEn: `Entering SubStateMachine "${subName}".`,
           depth,
           subMachineName: depth > 0 ? machineName : undefined,
-          resolvedInput: subResolvedInput,
+          resolvedInput: subResolvedInput.length > 0 ? subResolvedInput : childInit,
+          rawResult: {
+            action: 'ENTER_SUB_MACHINE',
+            subMachineName: subName,
+            depth: depth + 1,
+            childInitialContext: deepCloneValue(childInit),
+          },
+          ...(subInputTemplate !== undefined ? { inputTemplate: subInputTemplate } : {}),
+          ...(subOutputTemplate !== undefined ? { outputTemplate: subOutputTemplate } : {}),
           ...(subInputSpelErrors.length > 0 ? { spelErrors: subInputSpelErrors } : {}),
           contextBefore: beforeSub,
           contextSnapshot: beforeSub,
           contextDiff: [],
         });
-
-        let childInit: Record<string, unknown> = deepCloneValue(context);
-        if (
-          subResolvedInput.length === 1 &&
-          subResolvedInput[0] &&
-          typeof subResolvedInput[0] === 'object' &&
-          !Array.isArray(subResolvedInput[0])
-        ) {
-          childInit = deepCloneValue(subResolvedInput[0] as Record<string, unknown>);
-        }
 
         const nextChain = new Set(activeChain);
         nextChain.add(subName);
@@ -1365,7 +1424,12 @@ export class ProjectSagaRuntime {
         }
 
         const subOutputSpelErrors: SpelEvaluationError[] = [];
-        applyOutputMapping(node, childRun.simulationResult.finalContext, context, subOutputSpelErrors);
+        const subMappedOutput = applyOutputMapping(
+          node,
+          childRun.simulationResult.finalContext,
+          context,
+          subOutputSpelErrors
+        );
         const afterSub = deepCloneValue(context);
         const subDiff = computeContextDiff(beforeSub, afterSub);
 
@@ -1412,7 +1476,11 @@ export class ProjectSagaRuntime {
               targetEdgeId: matchedCatch.id,
               depth,
               subMachineName: depth > 0 ? machineName : undefined,
+              resolvedInput: subResolvedInput.length > 0 ? subResolvedInput : childInit,
               rawResult: deepCloneValue(childRun.simulationResult.finalContext),
+              ...(subInputTemplate !== undefined ? { inputTemplate: subInputTemplate } : {}),
+              ...(subOutputTemplate !== undefined ? { outputTemplate: subOutputTemplate } : {}),
+              ...(subMappedOutput !== undefined ? { mappedOutput: subMappedOutput } : {}),
               contextBefore: beforeSub,
               contextSnapshot: afterSub,
               contextDiff: subDiff,
@@ -1438,7 +1506,11 @@ export class ProjectSagaRuntime {
               detailEn: `SubStateMachine "${subName}" failed without Catch: ${childErr.message}`,
               depth,
               subMachineName: depth > 0 ? machineName : undefined,
+              resolvedInput: subResolvedInput.length > 0 ? subResolvedInput : childInit,
               rawResult: deepCloneValue(childRun.simulationResult.finalContext),
+              ...(subInputTemplate !== undefined ? { inputTemplate: subInputTemplate } : {}),
+              ...(subOutputTemplate !== undefined ? { outputTemplate: subOutputTemplate } : {}),
+              ...(subMappedOutput !== undefined ? { mappedOutput: subMappedOutput } : {}),
               contextBefore: beforeSub,
               contextSnapshot: afterSub,
               contextDiff: subDiff,
@@ -1463,7 +1535,11 @@ export class ProjectSagaRuntime {
           targetEdgeId: nextEdge?.id,
           depth,
           subMachineName: depth > 0 ? machineName : undefined,
+          resolvedInput: subResolvedInput.length > 0 ? subResolvedInput : childInit,
           rawResult: deepCloneValue(childRun.simulationResult.finalContext),
+          ...(subInputTemplate !== undefined ? { inputTemplate: subInputTemplate } : {}),
+          ...(subOutputTemplate !== undefined ? { outputTemplate: subOutputTemplate } : {}),
+          ...(subMappedOutput !== undefined ? { mappedOutput: subMappedOutput } : {}),
           ...(subOutputSpelErrors.length > 0 ? { spelErrors: subOutputSpelErrors } : {}),
           contextBefore: beforeSub,
           contextSnapshot: afterSub,
@@ -1501,9 +1577,11 @@ export class ProjectSagaRuntime {
 
       const durationMs = Math.max(1, Math.round(performance.now() - t0));
       const statusEval = evaluateStatusMatrix(node, rawResult, svcErr, stepSpelErrors);
-      if (!svcErr) {
-        applyOutputMapping(node, rawResult, context, stepSpelErrors);
-      }
+      const svcMappedOutput = !svcErr
+        ? applyOutputMapping(node, rawResult, context, stepSpelErrors)
+        : undefined;
+      const svcInputTemplate = parseNodeInputTemplate(node);
+      const svcOutputTemplate = parseNodeOutputTemplate(node);
 
       const afterCtx = deepCloneValue(context);
       const diff = computeContextDiff(beforeCtx, afterCtx);
@@ -1564,6 +1642,10 @@ export class ProjectSagaRuntime {
             subMachineName: depth > 0 ? machineName : undefined,
             resolvedInput,
             rawResult: { error: svcErr.message },
+            ...(svcInputTemplate !== undefined ? { inputTemplate: svcInputTemplate } : {}),
+            ...(svcOutputTemplate !== undefined ? { outputTemplate: svcOutputTemplate } : {}),
+            ...(node.serviceName ? { serviceName: node.serviceName } : {}),
+            ...(node.serviceMethod ? { serviceMethod: node.serviceMethod } : {}),
             matchedStatusRule: statusEval.matchedRule,
             statusRuleEvaluations: statusEval.evaluations,
             ...(stepSpelErrors.length > 0 ? { spelErrors: stepSpelErrors } : {}),
@@ -1592,6 +1674,10 @@ export class ProjectSagaRuntime {
           subMachineName: depth > 0 ? machineName : undefined,
           resolvedInput,
           rawResult: { error: svcErr.message },
+          ...(svcInputTemplate !== undefined ? { inputTemplate: svcInputTemplate } : {}),
+          ...(svcOutputTemplate !== undefined ? { outputTemplate: svcOutputTemplate } : {}),
+          ...(node.serviceName ? { serviceName: node.serviceName } : {}),
+          ...(node.serviceMethod ? { serviceMethod: node.serviceMethod } : {}),
           matchedStatusRule: statusEval.matchedRule,
           statusRuleEvaluations: statusEval.evaluations,
           ...(stepSpelErrors.length > 0 ? { spelErrors: stepSpelErrors } : {}),
@@ -1629,6 +1715,11 @@ export class ProjectSagaRuntime {
         subMachineName: depth > 0 ? machineName : undefined,
         resolvedInput,
         rawResult: deepCloneValue(rawResult),
+        ...(svcInputTemplate !== undefined ? { inputTemplate: svcInputTemplate } : {}),
+        ...(svcOutputTemplate !== undefined ? { outputTemplate: svcOutputTemplate } : {}),
+        ...(svcMappedOutput !== undefined ? { mappedOutput: svcMappedOutput } : {}),
+        ...(node.serviceName ? { serviceName: node.serviceName } : {}),
+        ...(node.serviceMethod ? { serviceMethod: node.serviceMethod } : {}),
         matchedStatusRule: statusEval.matchedRule,
         statusRuleEvaluations: statusEval.evaluations,
         ...(stepSpelErrors.length > 0 ? { spelErrors: stepSpelErrors } : {}),

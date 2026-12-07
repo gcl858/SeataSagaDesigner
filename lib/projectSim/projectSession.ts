@@ -2,6 +2,10 @@ import type { SagaGraph } from '../saga/types';
 import { inferInitialContextFromWorkspace } from '../saga/simulationScenarios';
 import { validateProjectContracts } from './contractValidator';
 import { executeEntryApiRequest, type EntryGatewayRequest } from './entryGateway';
+import {
+  buildProjectHistoryStorageKey,
+  ExecutionHistoryStore,
+} from './executionHistory';
 import { analyzeProjectFileLineage } from './fileLineage';
 import { VirtualMockServer } from './mockServer';
 import {
@@ -144,6 +148,7 @@ export class ProjectSimulatorSession {
   public readonly services: ProjectServiceRegistry;
   public readonly beanCtx: PlatformBeanContext;
   public readonly sagaRuntime: ProjectSagaRuntime;
+  public readonly executionHistory: ExecutionHistoryStore;
   public readonly scenarioDefaults: ScenarioDefaults;
   public readonly scenarios: ScenarioDefinition[];
 
@@ -179,6 +184,7 @@ export class ProjectSimulatorSession {
         ? this.bundle.internalOps
         : synthesizeDirectWorkflowOps(this.bundle);
     this.stateStore = new ProjectStateStore();
+    this.executionHistory = new ExecutionHistoryStore();
     this.mockServer = new VirtualMockServer(this.bundle.externalOps, {
       validationMode: this.config.validationMode,
       maskPiiInLogs: this.config.maskPiiInLogs,
@@ -312,10 +318,14 @@ export class ProjectSimulatorSession {
     return merged;
   }
 
+  getHistoryStorageKey(): string {
+    return buildProjectHistoryStorageKey(this.bundle.feature.id, this.bundle.sourceLabel);
+  }
+
   // ---- Execution APIs ----
 
   async executeEntry(req: EntryGatewayRequest): Promise<EntryExecutionResponse> {
-    return executeEntryApiRequest(req, {
+    const res = await executeEntryApiRequest(req, {
       feature: this.bundle.feature,
       rootMachineName: this.bundle.rootMachineName,
       mockServer: this.mockServer,
@@ -323,6 +333,12 @@ export class ProjectSimulatorSession {
       services: this.services,
       sagaRuntime: this.sagaRuntime,
     });
+    this.executionHistory.record(res, {
+      origin: req.origin ?? res.origin ?? 'entry-api',
+      scenarioMeta: req.scenarioMeta ?? res.scenarioMeta,
+      crashAtNode: req.crashAtNode ?? res.crashAtNode,
+    });
+    return res;
   }
 
   async runScenario(

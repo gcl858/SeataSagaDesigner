@@ -23,7 +23,10 @@ import DataSourceChip from './DataSourceChip';
 interface ProjectAuditPanelProps {
   session: ProjectSimulatorSession;
   locale: Locale;
-  onReplaySimulationOnCanvas: (sim: SimulationResult) => void;
+  onReplaySimulationOnCanvas: (
+    sim: SimulationResult,
+    meta?: { instanceId: string; businessKey?: string }
+  ) => void;
   onInspectSourceFile?: (filePath: string) => void;
   onStateMutated: () => void;
 }
@@ -276,7 +279,12 @@ export default function ProjectAuditPanel({
                       {inst.simulationResult && (
                         <button
                           type="button"
-                          onClick={() => onReplaySimulationOnCanvas(inst.simulationResult!)}
+                          onClick={() =>
+                            onReplaySimulationOnCanvas(inst.simulationResult!, {
+                              instanceId: inst.id,
+                              businessKey: inst.businessKey ?? undefined,
+                            })
+                          }
                           className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 cursor-pointer"
                         >
                           <Eye className="w-3 h-3" />

@@ -296,6 +296,15 @@ export interface SimulationStep {
   contextDiff?: ContextDiffEntry[];
   resolvedInput?: unknown;
   rawResult?: unknown;
+  /** Raw YAML/JSON Input template before SpEL resolution (when defined on the state). */
+  inputTemplate?: unknown;
+  /** Raw YAML/JSON Output mapping definition before SpEL resolution (when defined on the state). */
+  outputTemplate?: Record<string, unknown>;
+  /** Exact key-value map produced by Output mapping and written back into Saga Context. */
+  mappedOutput?: Record<string, unknown>;
+  /** Service bean name & method invoked by a ServiceTask (forward or compensation). */
+  serviceName?: string;
+  serviceMethod?: string;
   matchedStatusRule?: { expression: string; status: 'SU' | 'FA' | 'UN' };
   statusRuleEvaluations?: StatusRuleEvaluation[];
   choiceEvaluations?: ChoiceBranchEvaluation[];
