@@ -111,7 +111,14 @@ export default function TopHeader({
             </button>
           );
         })}
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex items-center gap-6 shrink-0">
+          <Link
+            href="/showcase"
+            data-testid="nav-showcase-link"
+            className="relative py-4 text-sm font-medium whitespace-nowrap shrink-0 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+          >
+            {t.navShowcase}
+          </Link>
           <Link
             href="/docs"
             data-testid="nav-docs-link"
@@ -125,7 +132,7 @@ export default function TopHeader({
               target="_blank"
               rel="noopener noreferrer"
               data-testid="nav-ops-link"
-              className="relative py-4 ml-4 text-sm font-medium whitespace-nowrap shrink-0 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+              className="relative py-4 text-sm font-medium whitespace-nowrap shrink-0 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
             >
               {t.navOps}
             </Link>
