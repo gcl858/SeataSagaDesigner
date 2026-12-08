@@ -15,13 +15,17 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import ShowcaseCanvas from './ShowcaseCanvas';
+import ShowcaseCanvas, { ShowcaseTrack } from './ShowcaseCanvas';
 import {
   SHOWCASE_CHAPTERS,
   TOTAL_DURATION_MS,
   formatTimecode,
-  getChapterAtTime,
 } from '@/lib/showcase/chapters';
+import {
+  PROJECT_SIM_CHAPTERS,
+  PROJECT_SIM_TOTAL_DURATION_MS,
+  getChapterInTrack,
+} from '@/lib/showcase/projectSimChapters';
 import { InteractiveSceneState } from '@/lib/showcase/canvasPrimitives';
 import { showcaseSound } from '@/lib/showcase/soundEngine';
 
@@ -35,9 +39,22 @@ const INITIAL_INTERACTIVE: InteractiveSceneState = {
   layoutPulseTimeMs: 0,
   simMode: 'fault-lifo',
   chaosActive: true,
+  psCrashInject: false,
+  psSelectedStep: null,
+  psChaosMode: 'delay',
+  psScenarioGroup: 'ALL',
+  psFourEyesNonce: 0,
+  psFourEyesTimeMs: 0,
+  psLivePortsActive: true,
+  psExportView: 'full-stack',
 };
 
-export default function ShowcasePlayer() {
+interface ShowcasePlayerProps {
+  initialTrack?: ShowcaseTrack;
+}
+
+export default function ShowcasePlayer({ initialTrack = 'full-project' }: ShowcasePlayerProps) {
+  const [track, setTrack] = useState<ShowcaseTrack>(initialTrack);
   const [currentTimeMs, setCurrentTimeMs] = useState(0);
   const [isPlaying, setIsPlaying] = useState(true);
   const [playbackRate, setPlaybackRate] = useState<PlaybackRate>(1);
@@ -53,7 +70,10 @@ export default function ShowcasePlayer() {
   const isScrubbingRef = useRef(false);
   const prevChapterIndexRef = useRef(0);
 
-  // Detect OS prefers-reduced-motion
+  const chapters = track === 'project-sim' ? PROJECT_SIM_CHAPTERS : SHOWCASE_CHAPTERS;
+  const totalDurationMs =
+    track === 'project-sim' ? PROJECT_SIM_TOTAL_DURATION_MS : TOTAL_DURATION_MS;
+
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -68,14 +88,12 @@ export default function ShowcasePlayer() {
     return () => mq.removeEventListener('change', apply);
   }, []);
 
-  // Cleanup Web Audio on unmount
   useEffect(() => {
     return () => {
       showcaseSound.dispose();
     };
   }, []);
 
-  // Master timeline clock (requestAnimationFrame with visibility delta clamping)
   useEffect(() => {
     if (!isPlaying) return;
     let rafId = 0;
@@ -89,12 +107,12 @@ export default function ShowcasePlayer() {
       if (!isScrubbingRef.current) {
         setCurrentTimeMs((prev) => {
           const next = prev + clampedDelta * playbackRate;
-          if (next >= TOTAL_DURATION_MS) {
+          if (next >= totalDurationMs) {
             if (isLooping) {
-              return next % TOTAL_DURATION_MS;
+              return next % totalDurationMs;
             }
             setIsPlaying(false);
-            return TOTAL_DURATION_MS;
+            return totalDurationMs;
           }
           return next;
         });
@@ -105,12 +123,14 @@ export default function ShowcasePlayer() {
 
     rafId = window.requestAnimationFrame(tick);
     return () => window.cancelAnimationFrame(rafId);
-  }, [isPlaying, playbackRate, isLooping]);
+  }, [isPlaying, playbackRate, isLooping, totalDurationMs]);
 
-  const timelineState = useMemo(() => getChapterAtTime(currentTimeMs), [currentTimeMs]);
+  const timelineState = useMemo(
+    () => getChapterInTrack(chapters, totalDurationMs, currentTimeMs),
+    [chapters, totalDurationMs, currentTimeMs]
+  );
   const { chapter, chapterIndex, chapterProgress } = timelineState;
 
-  // Trigger chapter transition chime on chapter change
   useEffect(() => {
     if (prevChapterIndexRef.current !== chapterIndex) {
       prevChapterIndexRef.current = chapterIndex;
@@ -118,27 +138,41 @@ export default function ShowcasePlayer() {
     }
   }, [chapterIndex]);
 
-  const jumpToChapter = useCallback((idx: number) => {
-    const safeIdx = Math.max(0, Math.min(idx, SHOWCASE_CHAPTERS.length - 1));
-    const target = SHOWCASE_CHAPTERS[safeIdx];
-    showcaseSound.playUiClick();
-    setCurrentTimeMs(target.startMs + 20);
-    setInteractive((prev) => ({
-      ...prev,
-      spotlightNodeId: null,
-      selectedCodeBlock: null,
-    }));
-  }, []);
+  const handleSwitchTrack = useCallback((nextTrack: ShowcaseTrack) => {
+    if (nextTrack === track) return;
+    showcaseSound.playChapterTransition();
+    setTrack(nextTrack);
+    setCurrentTimeMs(0);
+    setInteractive(INITIAL_INTERACTIVE);
+    setIsPlaying(true);
+    prevChapterIndexRef.current = 0;
+  }, [track]);
+
+  const jumpToChapter = useCallback(
+    (idx: number) => {
+      const safeIdx = Math.max(0, Math.min(idx, chapters.length - 1));
+      const target = chapters[safeIdx];
+      showcaseSound.playUiClick();
+      setCurrentTimeMs(target.startMs + 20);
+      setInteractive((prev) => ({
+        ...prev,
+        spotlightNodeId: null,
+        selectedCodeBlock: null,
+        psSelectedStep: null,
+      }));
+    },
+    [chapters]
+  );
 
   const handleTogglePlay = useCallback(() => {
     showcaseSound.playUiClick();
     setIsPlaying((prev) => {
-      if (!prev && currentTimeMs >= TOTAL_DURATION_MS - 120) {
+      if (!prev && currentTimeMs >= totalDurationMs - 120) {
         setCurrentTimeMs(0);
       }
       return !prev;
     });
-  }, [currentTimeMs]);
+  }, [currentTimeMs, totalDurationMs]);
 
   const handleReplay = useCallback(() => {
     showcaseSound.playUiClick();
@@ -172,14 +206,16 @@ export default function ShowcasePlayer() {
     [chapter]
   );
 
-  // Scrubber pointer math
-  const computeScrubTime = useCallback((clientX: number): { timeMs: number; pct: number } => {
-    const el = scrubberRef.current;
-    if (!el) return { timeMs: 0, pct: 0 };
-    const rect = el.getBoundingClientRect();
-    const pct = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
-    return { timeMs: pct * TOTAL_DURATION_MS, pct };
-  }, []);
+  const computeScrubTime = useCallback(
+    (clientX: number): { timeMs: number; pct: number } => {
+      const el = scrubberRef.current;
+      if (!el) return { timeMs: 0, pct: 0 };
+      const rect = el.getBoundingClientRect();
+      const pct = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
+      return { timeMs: pct * totalDurationMs, pct };
+    },
+    [totalDurationMs]
+  );
 
   const handleScrubPointerDown = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
@@ -214,7 +250,6 @@ export default function ShowcasePlayer() {
     }
   }, []);
 
-  // Keyboard shortcuts: Space, ArrowLeft, ArrowRight, M, R
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
@@ -227,7 +262,7 @@ export default function ShowcasePlayer() {
         jumpToChapter(Math.max(0, chapterIndex - 1));
       } else if (e.key === 'ArrowRight') {
         e.preventDefault();
-        jumpToChapter(Math.min(SHOWCASE_CHAPTERS.length - 1, chapterIndex + 1));
+        jumpToChapter(Math.min(chapters.length - 1, chapterIndex + 1));
       } else if (e.key === 'm' || e.key === 'M') {
         e.preventDefault();
         handleToggleAudio();
@@ -238,10 +273,28 @@ export default function ShowcasePlayer() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [chapterIndex, handleReplay, handleToggleAudio, handleTogglePlay, jumpToChapter]);
+  }, [chapterIndex, chapters.length, handleReplay, handleToggleAudio, handleTogglePlay, jumpToChapter]);
 
-  const hoverChapter = hoverTimeMs !== null ? getChapterAtTime(hoverTimeMs).chapter : null;
-  const globalPercent = (currentTimeMs / TOTAL_DURATION_MS) * 100;
+  const hoverChapter =
+    hoverTimeMs !== null
+      ? getChapterInTrack(chapters, totalDurationMs, hoverTimeMs).chapter
+      : null;
+  const globalPercent = (currentTimeMs / totalDurationMs) * 100;
+
+  const navQuickLinks =
+    track === 'project-sim'
+      ? [
+          { label: '專案載入', idx: 0, active: chapterIndex === 0 },
+          { label: 'API 與除錯', idx: 1, active: chapterIndex === 1 || chapterIndex === 2 },
+          { label: 'Mock 與 E2E', idx: 3, active: chapterIndex === 3 || chapterIndex === 4 },
+          { label: '稽核與純碼', idx: 5, active: chapterIndex >= 5 },
+        ]
+      : [
+          { label: '專案全景', idx: 0, active: chapterIndex === 0 },
+          { label: '視覺建模', idx: 1, active: chapterIndex >= 1 && chapterIndex <= 3 },
+          { label: '模擬與補償', idx: 4, active: chapterIndex === 4 || chapterIndex === 5 },
+          { label: '純碼匯出', idx: 6, active: chapterIndex >= 6 },
+        ];
 
   return (
     <div className="min-h-screen lg:h-screen flex flex-col bg-slate-950 text-slate-100 overflow-x-hidden lg:overflow-hidden">
@@ -260,42 +313,18 @@ export default function ShowcasePlayer() {
           aria-label="動畫章節快速導覽"
           className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-400"
         >
-          <button
-            type="button"
-            onClick={() => jumpToChapter(0)}
-            className={`py-4 transition-colors whitespace-nowrap shrink-0 cursor-pointer hover:text-slate-100 ${
-              chapterIndex === 0 ? 'text-blue-400' : ''
-            }`}
-          >
-            專案全景
-          </button>
-          <button
-            type="button"
-            onClick={() => jumpToChapter(1)}
-            className={`py-4 transition-colors whitespace-nowrap shrink-0 cursor-pointer hover:text-slate-100 ${
-              chapterIndex >= 1 && chapterIndex <= 3 ? 'text-blue-400' : ''
-            }`}
-          >
-            視覺建模
-          </button>
-          <button
-            type="button"
-            onClick={() => jumpToChapter(4)}
-            className={`py-4 transition-colors whitespace-nowrap shrink-0 cursor-pointer hover:text-slate-100 ${
-              chapterIndex === 4 || chapterIndex === 5 ? 'text-blue-400' : ''
-            }`}
-          >
-            模擬與補償
-          </button>
-          <button
-            type="button"
-            onClick={() => jumpToChapter(6)}
-            className={`py-4 transition-colors whitespace-nowrap shrink-0 cursor-pointer hover:text-slate-100 ${
-              chapterIndex >= 6 ? 'text-blue-400' : ''
-            }`}
-          >
-            純碼匯出
-          </button>
+          {navQuickLinks.map((lnk) => (
+            <button
+              key={lnk.label}
+              type="button"
+              onClick={() => jumpToChapter(lnk.idx)}
+              className={`py-4 transition-colors whitespace-nowrap shrink-0 cursor-pointer hover:text-slate-100 ${
+                lnk.active ? 'text-blue-400' : ''
+              }`}
+            >
+              {lnk.label}
+            </button>
+          ))}
           <Link
             href="/docs"
             className="py-4 transition-colors whitespace-nowrap shrink-0 hover:text-slate-100"
@@ -324,6 +353,7 @@ export default function ShowcasePlayer() {
           className="lg:col-span-8 flex flex-col min-h-[420px] lg:min-h-0"
         >
           <ShowcaseCanvas
+            track={track}
             chapterIndex={chapterIndex}
             chapterProgress={chapterProgress}
             isPlaying={isPlaying}
@@ -345,11 +375,39 @@ export default function ShowcasePlayer() {
           aria-label="章節解說與目錄"
           className="lg:col-span-4 flex flex-col min-h-0 rounded-xl border border-slate-800 bg-slate-900/75 overflow-hidden"
         >
+          {/* Track Switcher (Full Project vs Project Simulator Deep-Dive) */}
+          <div className="px-4 pt-3.5 pb-3 border-b border-slate-800 shrink-0">
+            <div className="grid grid-cols-2 gap-1 p-1 bg-slate-950 rounded-lg border border-slate-800">
+              <button
+                type="button"
+                onClick={() => handleSwitchTrack('full-project')}
+                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                  track === 'full-project'
+                    ? 'bg-slate-800 text-slate-50'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                全專案全景（8 章）
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSwitchTrack('project-sim')}
+                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                  track === 'project-sim'
+                    ? 'bg-blue-600 text-white'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                專案模擬專題（8 章）
+              </button>
+            </div>
+          </div>
+
           {/* Current Chapter Editorial Narrative */}
           <div className="p-5 border-b border-slate-800 shrink-0">
             <AnimatePresence mode="wait">
               <motion.div
-                key={chapter.id}
+                key={`${track}-${chapter.id}`}
                 initial={{ opacity: 0, y: 6 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -6 }}
@@ -363,18 +421,18 @@ export default function ShowcasePlayer() {
                   <span>{chapter.docSectionLabel}</span>
                 </div>
 
-                <h1 className="mt-2 text-xl font-bold tracking-tight text-slate-50 leading-snug [text-wrap:balance]">
+                <h1 className="mt-2 text-lg font-bold tracking-tight text-slate-50 leading-snug [text-wrap:balance]">
                   {chapter.title}
                 </h1>
-                <p className="mt-1.5 text-sm text-slate-300 leading-relaxed">
+                <p className="mt-1.5 text-xs sm:text-sm text-slate-300 leading-relaxed">
                   {chapter.summary}
                 </p>
 
-                {/* Real Quantitative Metrics — clean hairline grid, tabular-nums */}
-                <div className="mt-4 pt-4 border-t border-slate-800 grid grid-cols-3 gap-3">
+                {/* Real Quantitative Metrics */}
+                <div className="mt-3.5 pt-3.5 border-t border-slate-800 grid grid-cols-3 gap-3">
                   {chapter.metrics.map((m) => (
                     <div key={m.label}>
-                      <div className="font-mono text-lg font-semibold text-blue-400 tabular-nums">
+                      <div className="font-mono text-base font-semibold text-blue-400 tabular-nums">
                         {m.value}
                       </div>
                       <div className="mt-0.5 text-[11px] text-slate-400 leading-tight">
@@ -385,7 +443,7 @@ export default function ShowcasePlayer() {
                 </div>
 
                 {/* Concise Key Technical Highlights */}
-                <ul className="mt-4 pt-3.5 border-t border-slate-800/80 space-y-2 text-xs text-slate-300 leading-relaxed">
+                <ul className="mt-3.5 pt-3 border-t border-slate-800/80 space-y-1.5 text-xs text-slate-300 leading-relaxed">
                   {chapter.highlights.map((item, i) => (
                     <li key={item} className="flex items-start gap-2.5">
                       <span className="font-mono text-[11px] text-slate-500 tabular-nums pt-0.5 shrink-0">
@@ -396,8 +454,8 @@ export default function ShowcasePlayer() {
                   ))}
                 </ul>
 
-                {chapterIndex === SHOWCASE_CHAPTERS.length - 1 && (
-                  <div className="mt-4 pt-3.5 border-t border-slate-800 flex items-center gap-3">
+                {chapterIndex === chapters.length - 1 && (
+                  <div className="mt-3.5 pt-3 border-t border-slate-800 flex items-center gap-3">
                     <Link
                       href="/"
                       className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-500 rounded-lg transition-colors whitespace-nowrap"
@@ -410,7 +468,7 @@ export default function ShowcasePlayer() {
                       className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-200 border border-slate-700 hover:bg-slate-800 rounded-lg transition-colors whitespace-nowrap"
                     >
                       <BookOpen className="w-3.5 h-3.5" />
-                      <span>閱讀 12 章文件</span>
+                      <span>閱讀說明文件</span>
                     </Link>
                   </div>
                 )}
@@ -421,13 +479,15 @@ export default function ShowcasePlayer() {
           {/* Interactive 8-Chapter Index List */}
           <div className="flex-1 min-h-0 overflow-y-auto px-3 py-3">
             <div className="px-2 pb-2 flex items-center justify-between text-xs text-slate-400">
-              <span className="font-medium">章節目錄</span>
+              <span className="font-medium">
+                {track === 'project-sim' ? '專案模擬專題目錄' : '全專案導覽目錄'}
+              </span>
               <span className="font-mono tabular-nums">
-                總片長 {formatTimecode(TOTAL_DURATION_MS)}
+                總片長 {formatTimecode(totalDurationMs)}
               </span>
             </div>
             <div className="space-y-1">
-              {SHOWCASE_CHAPTERS.map((ch) => {
+              {chapters.map((ch) => {
                 const isActive = ch.index === chapterIndex;
                 const isPast = ch.index < chapterIndex;
                 const fillPct = isActive ? chapterProgress * 100 : isPast ? 100 : 0;
@@ -501,7 +561,7 @@ export default function ShowcasePlayer() {
               tabIndex={0}
               aria-label="動畫時間軸進度"
               aria-valuemin={0}
-              aria-valuemax={Math.floor(TOTAL_DURATION_MS / 1000)}
+              aria-valuemax={Math.floor(totalDurationMs / 1000)}
               aria-valuenow={Math.floor(currentTimeMs / 1000)}
               onPointerDown={handleScrubPointerDown}
               onPointerMove={handleScrubPointerMove}
@@ -509,31 +569,24 @@ export default function ShowcasePlayer() {
               onPointerLeave={() => setHoverTimeMs(null)}
               onKeyDown={(e) => {
                 if (e.key === 'ArrowRight') {
-                  setCurrentTimeMs((t) => Math.min(TOTAL_DURATION_MS, t + 3000));
+                  setCurrentTimeMs((t) => Math.min(totalDurationMs, t + 3000));
                 } else if (e.key === 'ArrowLeft') {
                   setCurrentTimeMs((t) => Math.max(0, t - 3000));
                 }
               }}
               className="relative h-5 flex items-center cursor-pointer group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 rounded"
             >
-              {/* Track background */}
               <div className="relative w-full h-1.5 bg-slate-800 rounded-full overflow-hidden">
-                <div
-                  className="h-full bg-blue-500"
-                  style={{ width: `${globalPercent}%` }}
-                />
-                {/* Chapter divider ticks */}
-                {SHOWCASE_CHAPTERS.slice(1).map((ch) => (
+                <div className="h-full bg-blue-500" style={{ width: `${globalPercent}%` }} />
+                {chapters.slice(1).map((ch) => (
                   <span
                     key={ch.id}
                     aria-hidden="true"
                     className="absolute top-0 bottom-0 w-0.5 bg-slate-950"
-                    style={{ left: `${(ch.startMs / TOTAL_DURATION_MS) * 100}%` }}
+                    style={{ left: `${(ch.startMs / totalDurationMs) * 100}%` }}
                   />
                 ))}
               </div>
-
-              {/* Scrubber thumb */}
               <span
                 aria-hidden="true"
                 className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3.5 h-3.5 rounded-full bg-blue-400 border-2 border-slate-950 shadow transition-transform group-hover:scale-115"
@@ -544,7 +597,6 @@ export default function ShowcasePlayer() {
 
           {/* Transport Controls Row */}
           <div className="flex flex-wrap items-center justify-between gap-3">
-            {/* Left controls: Playback & Chapter Navigation */}
             <div className="flex items-center gap-2">
               <button
                 type="button"
@@ -569,7 +621,7 @@ export default function ShowcasePlayer() {
               <button
                 type="button"
                 onClick={() => jumpToChapter(chapterIndex + 1)}
-                disabled={chapterIndex === SHOWCASE_CHAPTERS.length - 1}
+                disabled={chapterIndex === chapters.length - 1}
                 aria-label="下一章"
                 className="inline-flex items-center gap-1 px-2.5 py-2 text-xs font-medium text-slate-300 hover:text-white hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
@@ -590,11 +642,10 @@ export default function ShowcasePlayer() {
               <div className="ml-2 text-xs font-mono text-slate-400 tabular-nums whitespace-nowrap">
                 <span className="text-slate-100">{formatTimecode(currentTimeMs)}</span>
                 <span className="mx-1 text-slate-600">/</span>
-                <span>{formatTimecode(TOTAL_DURATION_MS)}</span>
+                <span>{formatTimecode(totalDurationMs)}</span>
               </div>
             </div>
 
-            {/* Right controls: Speed, Loop, Procedural Web Audio */}
             <div className="flex items-center gap-2">
               <button
                 type="button"

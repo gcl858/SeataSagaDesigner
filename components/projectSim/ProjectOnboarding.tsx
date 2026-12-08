@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useRef, useState } from 'react';
+import Link from 'next/link';
 import {
   FolderOpen,
   FolderArchive,
@@ -13,6 +14,7 @@ import {
   FlaskConical,
   Loader2,
   AlertCircle,
+  PlayCircle,
 } from 'lucide-react';
 import type { Locale } from '@/lib/saga/i18n';
 import type { BuiltinExampleSummary } from '@/lib/projectSim/browserFileLoader';
@@ -144,14 +146,26 @@ export default function ProjectOnboarding({
               {isZh ? '通用端對端 Seata Saga 專案模擬工作台' : 'Universal End-to-End Seata Saga Project Simulator'}
             </span>
           </div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
-            {isZh ? '載入專案目錄，立即啟動全鏈路模擬' : 'Load Any Feature Directory to Run Full-Stack Simulation'}
-          </h1>
-          <p className="text-sm text-slate-600 dark:text-slate-400 max-w-3xl leading-relaxed">
-            {isZh
-              ? '自動載入專案內的 External OpenAPI Mock Server（含 SpringEL 規則與 Chaos 注入）、Internal Entry OpenAPI 入口層、Parent/Child Saga 狀態機工作流程、自訂 Mock Bean 與 Scenarios E2E 測試套件，並在瀏覽器內直接執行與視覺化回放。'
-              : 'Automatically mounts External OpenAPI Mock Servers (with SpringEL rules & chaos injection), Internal Entry OpenAPI gateways, Parent/Child Saga workflows, custom mock beans, and E2E scenario suites directly in the browser.'}
-          </p>
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div className="space-y-2 max-w-3xl">
+              <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
+                {isZh ? '載入專案目錄，立即啟動全鏈路模擬' : 'Load Any Feature Directory to Run Full-Stack Simulation'}
+              </h1>
+              <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
+                {isZh
+                  ? '自動載入專案內的 External OpenAPI Mock Server（含 SpringEL 規則與 Chaos 注入）、Internal Entry OpenAPI 入口層、Parent/Child Saga 狀態機工作流程、自訂 Mock Bean 與 Scenarios E2E 測試套件，並在瀏覽器內直接執行與視覺化回放。'
+                  : 'Automatically mounts External OpenAPI Mock Servers (with SpringEL rules & chaos injection), Internal Entry OpenAPI gateways, Parent/Child Saga workflows, custom mock beans, and E2E scenario suites directly in the browser.'}
+              </p>
+            </div>
+            <Link
+              href="/showcase/project-simulator"
+              data-testid="link-project-sim-showcase-onboarding"
+              className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-blue-700 dark:text-blue-300 bg-white dark:bg-slate-900 hover:bg-blue-50 dark:hover:bg-slate-800 border border-blue-200 dark:border-slate-700 rounded-lg transition-colors whitespace-nowrap shrink-0"
+            >
+              <PlayCircle className="w-4 h-4 shrink-0" />
+              <span>{isZh ? '專案模擬動畫導覽' : 'Animated Walkthrough'}</span>
+            </Link>
+          </div>
         </div>
 
         {displayError && (

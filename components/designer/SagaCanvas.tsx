@@ -408,21 +408,31 @@ export default function SagaCanvas({
   useEffect(() => {
     const el = containerRef.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
+    let rafId = 0;
     const observer = new ResizeObserver((entries) => {
       const entry = entries[0];
       if (!entry) return;
       const { width, height } = entry.contentRect;
       if (width < 10 || height < 10) return;
       const pendingKey = pendingAutoFitKeyRef.current;
-      if (pendingKey && didAutoFitRef.current !== pendingKey) {
-        if (handleFitView()) {
-          didAutoFitRef.current = pendingKey;
-          pendingAutoFitKeyRef.current = null;
-        }
+      if (pendingKey && didAutoFitRef.current !== pendingKey && rafId === 0) {
+        rafId = window.requestAnimationFrame(() => {
+          rafId = 0;
+          const currentPending = pendingAutoFitKeyRef.current;
+          if (currentPending && didAutoFitRef.current !== currentPending) {
+            if (handleFitView()) {
+              didAutoFitRef.current = currentPending;
+              pendingAutoFitKeyRef.current = null;
+            }
+          }
+        });
       }
     });
     observer.observe(el);
-    return () => observer.disconnect();
+    return () => {
+      if (rafId !== 0) window.cancelAnimationFrame(rafId);
+      observer.disconnect();
+    };
   }, [handleFitView]);
 
   const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {

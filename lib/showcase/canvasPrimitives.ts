@@ -45,17 +45,34 @@ export interface CanvasPointerState {
 }
 
 export interface InteractiveSceneState {
-  /** Chapter 2: user-selected spotlight node id (null = auto choreography) */
+  /** Chapter 2 (suite): user-selected spotlight node id (null = auto choreography) */
   spotlightNodeId: string | null;
-  /** Chapter 3: user-selected code block index (null = auto choreography) */
+  /** Chapter 3 (suite): user-selected code block index (null = auto choreography) */
   selectedCodeBlock: number | null;
-  /** Chapter 4: increment to re-trigger scramble -> 5-layer layout spring */
+  /** Chapter 4 (suite): increment to re-trigger scramble -> 5-layer layout spring */
   layoutPulseNonce: number;
   layoutPulseTimeMs: number;
-  /** Chapter 5: fault + LIFO compensation vs happy commit path */
+  /** Chapter 5 (suite): fault + LIFO compensation vs happy commit path */
   simMode: 'fault-lifo' | 'happy-path';
-  /** Chapter 6: toggle chaos fault injection waveform */
+  /** Chapter 6 (suite): toggle chaos fault injection waveform */
   chaosActive: boolean;
+
+  // --- Project Simulator Deep-Dive Track interactive states ---
+  /** PS Ch 2: A1 happy path vs Crash fault injection */
+  psCrashInject: boolean;
+  /** PS Ch 3: clicked debug timeline step index (null = auto) */
+  psSelectedStep: number | null;
+  /** PS Ch 4: Mock Server Chaos mode */
+  psChaosMode: 'stable' | 'delay' | 'fault-500';
+  /** PS Ch 5: E2E scenario group filter */
+  psScenarioGroup: 'ALL' | 'A' | 'U' | 'B' | 'CDE';
+  /** PS Ch 6: Four-Eyes self-approval block replay trigger */
+  psFourEyesNonce: number;
+  psFourEyesTimeMs: number;
+  /** PS Ch 7: Live local HTTP ports (:8080/:8091) vs browser-only mode */
+  psLivePortsActive: boolean;
+  /** PS Ch 8: Codegen export packaging view */
+  psExportView: 'full-stack' | 'feature-diff';
 }
 
 export interface SceneRenderContext {

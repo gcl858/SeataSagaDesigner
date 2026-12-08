@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
 import {
   FolderOpen,
   RotateCcw,
@@ -16,6 +17,7 @@ import {
   Sparkles,
   Radio,
   Package,
+  PlayCircle,
 } from 'lucide-react';
 import type { Locale } from '@/lib/saga/i18n';
 import type { SagaGraph, SimulationResult } from '@/lib/saga/types';
@@ -953,6 +955,16 @@ export default function ProjectSimulatorView({
               <ArrowUpRight className="w-3 h-3" />
             </button>
           )}
+
+          <Link
+            href="/showcase/project-simulator"
+            data-testid="link-project-sim-showcase-toolbar"
+            title={isZh ? '開啟「專案模擬」8 章即時渲染動畫導覽' : 'Open 8-chapter Project Simulator animated walkthrough'}
+            className="hidden xl:inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded-md text-blue-700 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/40 transition-colors whitespace-nowrap shrink-0"
+          >
+            <PlayCircle className="w-3.5 h-3.5 shrink-0" />
+            <span>{isZh ? '動畫導覽' : 'Tour'}</span>
+          </Link>
 
           <span className="hidden 2xl:inline text-[11px] font-mono text-slate-400 tabular-nums px-1">
             {cfg.validationMode} · {lockCount}L
